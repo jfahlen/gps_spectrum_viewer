@@ -29,7 +29,10 @@ class MapPanel(QWidget):
         self._active_basemap_fetchers = []
         self._attribution_artist = None
 
-        self.figure = Figure(figsize=(20, 7))
+        # 'compressed' layout is matplotlib's mode for a row of fixed-aspect
+        # images: it squeezes out the dead space a normal layout leaves
+        # around each equal-aspect subplot instead of just padding the figure.
+        self.figure = Figure(figsize=(20, 7), layout='compressed')
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.ax_data, self.ax_rgb, self.ax_sat = self.figure.subplots(
             1, 3, sharex=True, sharey=True)
@@ -134,9 +137,22 @@ class MapPanel(QWidget):
         self.ax_sat.set_title("Satellite (unavailable)")
         self.canvas.draw_idle()
 
+    def _panel_aspect_ratio(self):
+        """Approximate width/height ratio of one of the three side-by-side
+        panels, from the canvas's current rendered size. Used so the initial
+        zoom window matches the panel's actual shape instead of being forced
+        square (which would letterbox under equal-aspect scaling)."""
+        canvas_width = self.canvas.width()
+        canvas_height = self.canvas.height()
+        if canvas_width <= 0 or canvas_height <= 0:
+            return 1.0
+        num_panels = 3
+        return (canvas_width / num_panels) / canvas_height
+
     def update_location(self, row, col, x, y):
         """Move the current-fix markers to (x, y); on the first fix, center
-        the view with 500 m padding and relabel ticks relative to it."""
+        the view on it with a window matching the panel's own aspect ratio,
+        and relabel ticks relative to it."""
         self.data_marker.set_data([x], [y])
         self.data_marker.set_visible(True)
         self.rgb_marker.set_data([x], [y])
@@ -145,9 +161,10 @@ class MapPanel(QWidget):
         self.sat_marker.set_visible(True)
 
         if self.xlim is None:
-            padding = 500  # meters of padding around the edges
-            self.ax_data.set_xlim([x - padding, x + padding])
-            self.ax_data.set_ylim([y - padding, y + padding])
+            half_height = 500  # meters of vertical padding around the fix
+            half_width = half_height * self._panel_aspect_ratio()
+            self.ax_data.set_xlim([x - half_width, x + half_width])
+            self.ax_data.set_ylim([y - half_height, y + half_height])
 
             self.xlim = self.ax_data.get_xlim()
             self.ylim = self.ax_data.get_ylim()
