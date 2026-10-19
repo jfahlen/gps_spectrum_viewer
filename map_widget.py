@@ -64,10 +64,17 @@ class MapPanel(QWidget):
         self.sat_marker, = self.ax_sat.plot(
             [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False)
 
+        self.h_data_marker, = self.ax_data.plot(
+            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red')
         self.h_rgb_marker, = self.ax_rgb.plot(
             [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red')
         self.h_sat_marker, = self.ax_sat.plot(
             [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red')
+        self._hover_markers = {
+            self.ax_data: self.h_data_marker,
+            self.ax_rgb: self.h_rgb_marker,
+            self.ax_sat: self.h_sat_marker,
+        }
 
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
 
@@ -180,23 +187,31 @@ class MapPanel(QWidget):
         self.canvas.draw_idle()
 
     def on_hover(self, event):
-        """Translates geographic mouse coordinates back to GeoTIFF array indices."""
+        """Translates geographic mouse coordinates back to GeoTIFF array
+        indices. Works no matter which of the three (shared-axes) panels the
+        cursor is over, and marks the hovered location with a red dot on the
+        other two panels."""
         if self.canvas.toolbar is not None and self.canvas.toolbar.mode != '':
             return
 
-        if event.inaxes == self.ax_data:
-            self.h_rgb_marker.set_data([event.xdata], [event.ydata])
-            self.h_rgb_marker.set_visible(True)
-            self.h_sat_marker.set_data([event.xdata], [event.ydata])
-            self.h_sat_marker.set_visible(True)
-            self.canvas.draw_idle()
+        if event.inaxes not in self._hover_markers:
+            return
 
-            row, col = self.geo.pixel_from_native_xy(event.xdata, event.ydata)
-            if self.geo.in_bounds(row, col):
-                self.hover_pixel_changed.emit(row, col)
+        row, col = self.geo.pixel_from_native_xy(event.xdata, event.ydata)
+        if not self.geo.in_bounds(row, col):
+            self._hide_hover_markers()
+            self.hover_cleared.emit()
+            return
+
+        for ax, marker in self._hover_markers.items():
+            if ax is event.inaxes:
+                marker.set_visible(False)
             else:
-                self._hide_hover_markers()
-                self.hover_cleared.emit()
+                marker.set_data([event.xdata], [event.ydata])
+                marker.set_visible(True)
+        self.canvas.draw_idle()
+
+        self.hover_pixel_changed.emit(row, col)
 
     def on_leave(self, event):
         """Hides the hover marker when the cursor leaves the plotting area."""
@@ -204,9 +219,10 @@ class MapPanel(QWidget):
         self.hover_cleared.emit()
 
     def _hide_hover_markers(self):
-        if self.h_sat_marker.get_visible():
-            self.h_rgb_marker.set_visible(False)
-            self.h_sat_marker.set_visible(False)
+        markers = self._hover_markers.values()
+        if any(marker.get_visible() for marker in markers):
+            for marker in markers:
+                marker.set_visible(False)
             self.canvas.draw_idle()
 
     def shutdown(self):
