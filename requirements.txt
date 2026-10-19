@@ -1,0 +1,7 @@
+rasterio
+numpy
+matplotlib
+contextily
+pyproj
+scikit-image
+PySide6

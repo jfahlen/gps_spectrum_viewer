@@ -1,0 +1,102 @@
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import QDockWidget, QLabel, QMainWindow, QToolBar
+
+from map_widget import MapPanel
+from save_spectrum_dialog import SaveSpectrumDialog
+from spectrum_widget import SpectrumPanel
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, geo_dataset, gps_listener, gps_logger, spectrum_logger, parent=None):
+        super().__init__(parent)
+        self.geo = geo_dataset
+        self.gps_listener = gps_listener
+        self.gps_logger = gps_logger
+        self.spectrum_logger = spectrum_logger
+        self.last_fix = None  # (lat, lon, row, col)
+
+        self.setWindowTitle("GPS Spectrum Viewer")
+
+        self.map_panel = MapPanel(self.geo, self)
+        self.setCentralWidget(self.map_panel)
+
+        self.live_spectrum_panel = SpectrumPanel("Live (GPS) Spectrum", parent=self)
+        live_dock = QDockWidget("Live Spectrum", self)
+        live_dock.setWidget(self.live_spectrum_panel)
+        self.addDockWidget(Qt.RightDockWidgetArea, live_dock)
+
+        self.hover_spectrum_panel = SpectrumPanel(
+            "Hover Spectrum", color="red", parent=self)
+        hover_dock = QDockWidget("Hover Spectrum", self)
+        hover_dock.setWidget(self.hover_spectrum_panel)
+        self.addDockWidget(Qt.RightDockWidgetArea, hover_dock)
+
+        # Panning/zooming either spectrum plot's x-axis (wavelength) should
+        # move the other's too, but each keeps its own independent y-axis.
+        self.hover_spectrum_panel.ax.sharex(self.live_spectrum_panel.ax)
+
+        self._build_toolbar()
+
+        self.map_panel.hover_pixel_changed.connect(self.on_hover_pixel_changed)
+        self.map_panel.hover_cleared.connect(self.hover_spectrum_panel.clear)
+        self.gps_listener.fix_received.connect(self.on_fix_received)
+
+        self._center_on_screen(1600, 900)
+
+    def _build_toolbar(self):
+        toolbar = QToolBar("Main", self)
+        self.addToolBar(toolbar)
+
+        self.status_label = QLabel("No GPS fix yet")
+        toolbar.addWidget(self.status_label)
+        toolbar.addSeparator()
+
+        self.save_spectrum_action = QAction("Save Spectrum + Notes", self)
+        self.save_spectrum_action.setShortcut(QKeySequence("Ctrl+S"))
+        self.save_spectrum_action.setEnabled(False)
+        self.save_spectrum_action.triggered.connect(self.on_save_spectrum)
+        toolbar.addAction(self.save_spectrum_action)
+
+    def _center_on_screen(self, width, height):
+        self.resize(width, height)
+        screen_geometry = self.screen().availableGeometry() if self.screen() else None
+        if screen_geometry is not None:
+            self.move(screen_geometry.center() - self.rect().center())
+
+    def on_fix_received(self, lat, lon, raw_message):
+        row, col, x, y = self.geo.pixel_from_latlon(lat, lon)
+        if not self.geo.in_bounds(row, col):
+            self.status_label.setText(
+                f"Fix outside dataset bounds: lat={lat:.6f}, lon={lon:.6f}")
+            return
+
+        self.map_panel.update_location(row, col, x, y)
+        self.live_spectrum_panel.plot(self.geo.wavelength_nm, self.geo.spectrum_at(row, col))
+        self.gps_logger.log(lat, lon, x, y, row, col)
+
+        self.last_fix = (lat, lon, row, col)
+        self.save_spectrum_action.setEnabled(True)
+        self.status_label.setText(f"Last fix: lat={lat:.6f}, lon={lon:.6f} (row={row}, col={col})")
+
+    def on_hover_pixel_changed(self, row, col):
+        self.hover_spectrum_panel.plot(self.geo.wavelength_nm, self.geo.spectrum_at(row, col))
+
+    def on_save_spectrum(self):
+        if self.last_fix is None:
+            return
+        lat, lon, row, col = self.last_fix
+
+        capture_number = self.spectrum_logger.next_capture_number
+        dialog = SaveSpectrumDialog(capture_number, lat, lon, row, col, parent=self)
+        if dialog.exec() == SaveSpectrumDialog.Accepted:
+            spectrum = self.geo.spectrum_at(row, col)
+            self.spectrum_logger.log(lat, lon, row, col, dialog.notes(), spectrum)
+            self.status_label.setText(f"Saved spectrum #{capture_number} at row={row}, col={col}")
+
+    def closeEvent(self, event):
+        self.gps_listener.stop()
+        self.map_panel.shutdown()
+        self.gps_logger.close()
+        self.spectrum_logger.close()
+        super().closeEvent(event)
