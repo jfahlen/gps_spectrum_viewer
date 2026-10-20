@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 import image_source
 from basemap_fetcher import BASEMAP_ATTRIBUTION, BasemapFetcher
-from panel_config import BASEMAP, NULL, PanelConfig, RGB, SINGLE, UNIT_WAVELENGTH
+from panel_config import BASEMAP, NULL, PanelConfig, RGB, SINGLE
 from plot_utils import OffsetLocator
 
 # Subplot grid for however many of the 4 possible windows are active.
@@ -26,6 +26,7 @@ class _Panel:
         self.hover_marker = None
         self.attribution_artist = None
         self.load_succeeded = False
+        self.load_error = None
 
 
 class MapPanel(QWidget):
@@ -160,20 +161,23 @@ class MapPanel(QWidget):
         """Converts a config's raw R/G/B values into 1-based rasterio band
         numbers, resolving nearest-wavelength matches against the CLI's
         wavelength array when the config is in wavelength units."""
-        if config.band_unit == UNIT_WAVELENGTH:
-            wavelength_nm = self.geo.wavelength_nm
-            return tuple(
-                int(np.argmin(np.abs(wavelength_nm - nm))) + 1 for nm in config.bands)
-        return tuple(int(b) for b in config.bands)
+        return tuple(
+            image_source.resolve_band_index(v, config.band_unit, self.geo.wavelength_nm)
+            for v in config.bands)
+
+    def _resolve_single_band(self, config):
+        value = config.single_band if config.single_band is not None else 1
+        return image_source.resolve_band_index(value, config.band_unit, self.geo.wavelength_nm)
 
     def _load_image_content(self, panel):
         config = panel.config
         try:
             if config.kind == SINGLE:
-                data, extent = image_source.load_single_band(config.path, self.geo.crs)
+                band = self._resolve_single_band(config)
+                data, extent = image_source.load_single_band(config.path, self.geo.crs, band=band)
                 panel.ax.imshow(
                     data, extent=extent, origin='upper', cmap='viridis', interpolation='nearest')
-                panel.ax.set_title(config.display_name())
+                panel.ax.set_title(f"{config.display_name()} (band {band})")
                 panel.load_succeeded = True
             elif config.kind == RGB:
                 band_indices = self._resolve_rgb_bands(config)
@@ -182,6 +186,7 @@ class MapPanel(QWidget):
                 panel.ax.set_title(f"{config.display_name()} RGB {band_indices}")
                 panel.load_succeeded = True
         except Exception as e:
+            panel.load_error = str(e)
             panel.ax.set_title(f"{config.display_name()}: {e}")
 
     def _fetch_basemap(self, panel, generation):

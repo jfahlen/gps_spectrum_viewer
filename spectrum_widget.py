@@ -49,6 +49,17 @@ class SpectrumPanel(QWidget):
         self.canvas.draw_idle()
 
     def clear(self):
+        # Preserve the user's pan/zoom (same as plot()) so leaving and
+        # re-entering the hover area doesn't reset it back to the default
+        # (0, 1) view that ax.clear() would otherwise leave behind.
+        xlim = self.ax.get_xlim() if self._has_plotted else None
+        ylim = self.ax.get_ylim() if self._has_plotted else None
+
         self.ax.clear()
         self._reset_axes_labels()
+
+        if xlim is not None:
+            self.ax.set_xlim(xlim)
+            self.ax.set_ylim(ylim)
+
         self.canvas.draw_idle()

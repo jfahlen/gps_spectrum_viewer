@@ -1,7 +1,10 @@
+import os
+
 import numpy as np
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
+    QVBoxLayout, QWidget,
 )
 
 import image_source
@@ -26,8 +29,8 @@ class _PanelRow(QWidget):
         self.path = None
 
         self.path_edit = QLineEdit()
-        self.path_edit.setReadOnly(True)
-        self.path_edit.setPlaceholderText("(no file)")
+        self.path_edit.setPlaceholderText("(no file) -- type, paste, or Browse...")
+        self.path_edit.editingFinished.connect(self._on_path_edited)
 
         self.browse_button = QPushButton("Browse...")
         self.browse_button.clicked.connect(self._on_browse)
@@ -66,15 +69,44 @@ class _PanelRow(QWidget):
             rgb_layout.addWidget(wl_spin)
             rgb_layout.addWidget(resolved_label)
 
+        # Single Image gets its own band selector (unit + one spinbox),
+        # independent of the RGB controls above.
+        self.single_unit_combo = QComboBox()
+        self.single_unit_combo.addItems(["Index", "Wavelength (nm)"])
+        self.single_unit_combo.currentTextChanged.connect(self._on_single_unit_changed)
+
+        self.single_index_spin = QSpinBox()
+        self.single_index_spin.setRange(1, 9999)
+        self.single_index_spin.setValue(1)
+
+        self.single_wavelength_spin = QDoubleSpinBox()
+        self.single_wavelength_spin.setRange(wl_min, wl_max)
+        self.single_wavelength_spin.setDecimals(1)
+        self.single_wavelength_spin.setSuffix(" nm")
+        self.single_wavelength_spin.valueChanged.connect(self._update_single_resolved_label)
+
+        self.single_resolved_label = QLabel()
+
+        self.single_controls = QWidget()
+        single_layout = QHBoxLayout(self.single_controls)
+        single_layout.setContentsMargins(0, 0, 0, 0)
+        single_layout.addWidget(QLabel("Band:"))
+        single_layout.addWidget(self.single_unit_combo)
+        single_layout.addWidget(self.single_index_spin)
+        single_layout.addWidget(self.single_wavelength_spin)
+        single_layout.addWidget(self.single_resolved_label)
+
         outer = QHBoxLayout(self)
         outer.addWidget(QLabel(title))
         outer.addWidget(self.path_edit, 1)
         outer.addWidget(self.browse_button)
         outer.addWidget(self.type_combo)
+        outer.addWidget(self.single_controls)
         outer.addWidget(self.rgb_controls)
 
         self._on_type_changed(self.type_combo.currentText())
         self._on_unit_changed(self.unit_combo.currentText())
+        self._on_single_unit_changed(self.single_unit_combo.currentText())
 
     def _wavelength_range(self):
         if self.wavelength_nm is not None and len(self.wavelength_nm):
@@ -89,6 +121,15 @@ class _PanelRow(QWidget):
         self.path_edit.setText(path)
         self._probe_band_count(path)
 
+    def _on_path_edited(self):
+        # Strip whitespace and matching surrounding quotes, since pasting a
+        # path from some file managers / terminals includes them.
+        path = self.path_edit.text().strip().strip('"').strip("'")
+        self.path_edit.setText(path)
+        self.path = path or None
+        if self.path:
+            self._probe_band_count(self.path)
+
     def _probe_band_count(self, path):
         try:
             count = image_source.probe_band_count(path)
@@ -96,6 +137,7 @@ class _PanelRow(QWidget):
             return
         for spin in self.index_spins:
             spin.setRange(1, max(count, 1))
+        self.single_index_spin.setRange(1, max(count, 1))
 
     def _on_type_changed(self, label):
         kind = TYPE_LABELS[label]
@@ -103,6 +145,7 @@ class _PanelRow(QWidget):
         self.path_edit.setEnabled(needs_file)
         self.browse_button.setEnabled(needs_file)
         self.rgb_controls.setVisible(kind == RGB)
+        self.single_controls.setVisible(kind == SINGLE)
 
     def _on_unit_changed(self, label):
         is_wavelength = label.startswith("Wavelength")
@@ -114,12 +157,28 @@ class _PanelRow(QWidget):
         if is_wavelength:
             self._update_resolved_labels()
 
+    def _on_single_unit_changed(self, label):
+        is_wavelength = label.startswith("Wavelength")
+        self.single_index_spin.setVisible(not is_wavelength)
+        self.single_wavelength_spin.setVisible(is_wavelength)
+        self.single_resolved_label.setVisible(is_wavelength)
+        if is_wavelength:
+            self._update_single_resolved_label()
+
     def _update_resolved_labels(self):
         if self.wavelength_nm is None or len(self.wavelength_nm) == 0:
             return
         for wl_spin, resolved_label in zip(self.wavelength_spins, self.resolved_labels):
-            band_index = int(np.argmin(np.abs(self.wavelength_nm - wl_spin.value()))) + 1
+            band_index = image_source.resolve_band_index(
+                wl_spin.value(), UNIT_WAVELENGTH, self.wavelength_nm)
             resolved_label.setText(f"(band {band_index})")
+
+    def _update_single_resolved_label(self):
+        if self.wavelength_nm is None or len(self.wavelength_nm) == 0:
+            return
+        band_index = image_source.resolve_band_index(
+            self.single_wavelength_spin.value(), UNIT_WAVELENGTH, self.wavelength_nm)
+        self.single_resolved_label.setText(f"(band {band_index})")
 
     def set_config(self, config):
         self.path = config.path
@@ -133,8 +192,39 @@ class _PanelRow(QWidget):
             spins = self.wavelength_spins if config.band_unit == UNIT_WAVELENGTH else self.index_spins
             for spin, value in zip(spins, config.bands):
                 spin.setValue(value)
+        if config.kind == SINGLE and config.single_band is not None:
+            self.single_unit_combo.setCurrentText(
+                "Wavelength (nm)" if config.band_unit == UNIT_WAVELENGTH else "Index")
+            spin = (self.single_wavelength_spin if config.band_unit == UNIT_WAVELENGTH
+                    else self.single_index_spin)
+            spin.setValue(config.single_band)
         self._on_type_changed(self.type_combo.currentText())
         self._on_unit_changed(self.unit_combo.currentText())
+        self._on_single_unit_changed(self.single_unit_combo.currentText())
+
+    def validate(self):
+        """Opens the chosen file (if any) and checks the resolved band
+        selection(s) are actually in bounds. Returns an error message
+        string, or None if the row is fine."""
+        kind = TYPE_LABELS[self.type_combo.currentText()]
+        if kind not in (SINGLE, RGB) or not self.path:
+            return None
+
+        try:
+            count = image_source.probe_band_count(self.path)
+        except Exception as e:
+            return f"{os.path.basename(self.path)}: could not open file ({e})"
+
+        if kind == SINGLE:
+            unit = UNIT_WAVELENGTH if self.single_unit_combo.currentText().startswith("Wavelength") else UNIT_INDEX
+            value = (self.single_wavelength_spin.value() if unit == UNIT_WAVELENGTH
+                     else self.single_index_spin.value())
+            band = image_source.resolve_band_index(value, unit, self.wavelength_nm)
+            if not (1 <= band <= count):
+                return (f"{os.path.basename(self.path)}: band {band} is out of bounds "
+                        f"(file has {count} band{'s' if count != 1 else ''}, valid range is 1-{count})")
+
+        return None
 
     def get_config(self):
         kind = TYPE_LABELS[self.type_combo.currentText()]
@@ -152,7 +242,14 @@ class _PanelRow(QWidget):
                 bands=tuple(spin.value() for spin in self.index_spins))
 
         if kind == SINGLE:
-            return PanelConfig(kind=SINGLE, path=self.path)
+            is_wavelength = self.single_unit_combo.currentText().startswith("Wavelength")
+            if is_wavelength:
+                return PanelConfig(
+                    kind=SINGLE, path=self.path, band_unit=UNIT_WAVELENGTH,
+                    single_band=self.single_wavelength_spin.value())
+            return PanelConfig(
+                kind=SINGLE, path=self.path, band_unit=UNIT_INDEX,
+                single_band=self.single_index_spin.value())
 
         return PanelConfig(kind=kind)
 
@@ -178,6 +275,18 @@ class OpenFilesDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def accept(self):
+        # Open each chosen file and check the resolved band selection(s)
+        # are in bounds before closing. On failure, show the error and stay
+        # open (rather than closing with an invalid configuration) so the
+        # user can fix the selection.
+        for i, row in enumerate(self.rows):
+            error = row.validate()
+            if error is not None:
+                QMessageBox.critical(self, "Invalid band selection", f"Window {i + 1}: {error}")
+                return
+        super().accept()
 
     def get_configs(self):
         return [row.get_config() for row in self.rows]
