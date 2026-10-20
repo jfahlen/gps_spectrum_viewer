@@ -20,12 +20,23 @@ class OffsetLocator(ticker.MaxNLocator):
 
 
 def scale_for_rgb(d_in):
+    # NaN holes are expected here: GLT-based orthorectification (netCDF
+    # sources) and CRS reprojection both leave NaN where there's no data,
+    # and skimage's histogram equalization can't tolerate NaN at all, so
+    # each band's valid pixels are processed separately and NaN is
+    # preserved in the output (rendering as transparent/background).
     d = np.where(d_in < -9990, np.nan, d_in)
-    d_out = np.zeros_like(d)
+    d_out = np.full_like(d, np.nan)
     for i in np.arange(d.shape[-1]):
-        mi, ma = np.nanpercentile(d[:, :, i], [.5, 99.5])
-        di = skimage.exposure.rescale_intensity(d_in[:, :, i], in_range=(mi, ma))
+        band = d[:, :, i]
+        valid = ~np.isnan(band)
+        if not np.any(valid):
+            continue
+
+        mi, ma = np.nanpercentile(band, [.5, 99.5])
+        di = skimage.exposure.rescale_intensity(band[valid], in_range=(mi, ma))
         di = skimage.exposure.equalize_hist(di)
-        d_out[:, :, i] = skimage.exposure.rescale_intensity(di, in_range=(di.min(), di.max()))
+        d_out[:, :, i][valid] = skimage.exposure.rescale_intensity(
+            di, in_range=(di.min(), di.max()))
 
     return d_out

@@ -1,38 +1,87 @@
+import math
+
 import rasterio
 import numpy as np
 from pyproj import Transformer
+
+import image_source
+
+
+def _utm_epsg_for_lon_lat(lon, lat):
+    """Simple, well-known UTM zone formula from a centroid lon/lat."""
+    zone = int(math.floor((lon + 180) / 6) + 1)
+    return (32600 if lat >= 0 else 32700) + zone
+
+
+def _working_crs_for(crs, extent):
+    """Picks the session's working CRS: `crs` itself if already projected
+    (meters), or a UTM zone computed from the data's centroid if `crs` is
+    geographic (degrees) -- e.g. an EMIT/AVIRIS-DAAC netCDF4 ortho grid.
+    This keeps all of the app's meters-based map math (padding, auto-
+    recentering, tick formatting) correct without any changes there."""
+    if not crs.is_geographic:
+        return crs
+    left, right, bottom, top = extent
+    centroid_lon, centroid_lat = (left + right) / 2, (bottom + top) / 2
+    return rasterio.crs.CRS.from_epsg(_utm_epsg_for_lon_lat(centroid_lon, centroid_lat))
 
 
 class GeoDataset:
     """
     The fixed source of truth for GPS tracking, hovering, and spectrum
-    capture: the AVIRIS reflectance cube + wavelength array, plus the
-    match-filter GeoTIFF's georeferencing (CRS/transform/extent), which is
-    assumed to share the same pixel grid as the reflectance cube.
+    capture: the AVIRIS/EMIT reflectance cube + wavelength array, plus the
+    match-filter file's georeferencing (CRS/transform/extent), which the
+    reflectance cube is resampled onto so both share one pixel grid.
 
     This is deliberately decoupled from what's actually displayed on
     screen -- see map_widget.py/image_source.py, which load whatever files
     the user configures via "Open Files" independently of this class.
+
+    Accepts both plain GeoTIFF/raster files (read via rasterio) and
+    AVIRIS/EMIT-DAAC netCDF4 files (read + orthorectified via
+    netcdf_source.py), transparently dispatched by image_source.py.
+    `wavelength_filename` is optional: if omitted, wavelengths must be
+    embedded in `rfl_path` (true for netCDF4 reflectance products).
+
+    If the match-filter file's native CRS is geographic (degrees) rather
+    than projected (meters) -- the common case for netCDF4 ortho grids --
+    everything is reprojected into a computed UTM zone, so the app's
+    meters-based map math stays correct regardless of input format.
     """
 
-    def __init__(self, geotiff_path, wavelength_filename, rfl_path):
+    def __init__(self, geotiff_path, rfl_path, wavelength_filename=None):
         self.filepath = geotiff_path
         self.rfl_path = rfl_path
 
-        self.wavelength_nm = np.load(wavelength_filename)
+        wavelength_hint = np.load(wavelength_filename) if wavelength_filename else None
 
-        with rasterio.open(self.filepath) as src:
-            self.crs = src.crs
-            self.epsg = src.crs.to_string()  # e.g., "EPSG:32611"
-            self.transform = src.transform
+        mf_data, mf_extent, mf_crs = image_source.read_single_band_raw(geotiff_path)
+        self.crs = _working_crs_for(mf_crs, mf_extent)
+        self.epsg = self.crs.to_string()  # e.g., "EPSG:32611"
 
-            # rasterio bounds are (left, bottom, right, top)
-            # matplotlib extent wants (left, right, bottom, top)
-            bounds = src.bounds
-            self.extent = [bounds.left, bounds.right, bounds.bottom, bounds.top]
+        mf_data, mf_extent = image_source.reproject_to_crs(mf_data, mf_extent, mf_crs, self.crs)
+        height, width = mf_data.shape
+        self.transform = image_source.extent_to_transform(mf_extent, height, width)
+        self.extent = list(mf_extent)
 
-        with rasterio.open(self.rfl_path) as src:
-            self.rfl = np.ascontiguousarray(src.read().transpose([1, 2, 0]))
+        rfl_data, rfl_extent, rfl_crs, embedded_wavelength_nm = image_source.read_full_cube_raw(rfl_path)
+
+        # An explicit --wavelength-filename always wins over whatever the
+        # reflectance file embeds itself, so the user can override a
+        # mismatched/missing embedded array; otherwise fall back to it.
+        self.wavelength_nm = (
+            wavelength_hint if wavelength_hint is not None else embedded_wavelength_nm)
+
+        if self.wavelength_nm is None:
+            raise ValueError(
+                f"No wavelengths found: {rfl_path!r} has no embedded wavelengths and "
+                f"no --wavelength-filename was provided")
+
+        # Resample the reflectance cube onto the mf file's exact pixel grid
+        # (not just a matching CRS), so (row, col) indices from pixel_from_*
+        # stay valid for both self.transform and self.rfl.
+        self.rfl, _ = image_source.reproject_to_grid(
+            rfl_data, rfl_extent, rfl_crs, self.crs, self.transform, width, height)
 
         self._latlon_to_native = Transformer.from_crs("EPSG:4326", self.crs, always_xy=True)
 

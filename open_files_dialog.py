@@ -108,9 +108,20 @@ class _PanelRow(QWidget):
         self._on_unit_changed(self.unit_combo.currentText())
         self._on_single_unit_changed(self.single_unit_combo.currentText())
 
+    def _effective_wavelength_nm(self):
+        """A file's own embedded wavelengths (e.g. a netCDF4 cube) take
+        priority over the session-wide wavelength array passed to this
+        dialog, since a row's file may be a different sensor/product."""
+        if self.path:
+            own = image_source.try_read_wavelengths(self.path)
+            if own is not None:
+                return own
+        return self.wavelength_nm
+
     def _wavelength_range(self):
-        if self.wavelength_nm is not None and len(self.wavelength_nm):
-            return float(self.wavelength_nm.min()), float(self.wavelength_nm.max())
+        wavelength_nm = self._effective_wavelength_nm()
+        if wavelength_nm is not None and len(wavelength_nm):
+            return float(wavelength_nm.min()), float(wavelength_nm.max())
         return 0.0, 10000.0
 
     def _on_browse(self):
@@ -139,6 +150,16 @@ class _PanelRow(QWidget):
             spin.setRange(1, max(count, 1))
         self.single_index_spin.setRange(1, max(count, 1))
 
+        # A newly chosen file may carry its own wavelengths (e.g. netCDF4)
+        # that differ from the session-wide range -- refresh the wavelength
+        # spinboxes' bounds and resolved-band previews to match.
+        wl_min, wl_max = self._wavelength_range()
+        for spin in self.wavelength_spins:
+            spin.setRange(wl_min, wl_max)
+        self.single_wavelength_spin.setRange(wl_min, wl_max)
+        self._update_resolved_labels()
+        self._update_single_resolved_label()
+
     def _on_type_changed(self, label):
         kind = TYPE_LABELS[label]
         needs_file = kind in (SINGLE, RGB)
@@ -166,18 +187,20 @@ class _PanelRow(QWidget):
             self._update_single_resolved_label()
 
     def _update_resolved_labels(self):
-        if self.wavelength_nm is None or len(self.wavelength_nm) == 0:
+        wavelength_nm = self._effective_wavelength_nm()
+        if wavelength_nm is None or len(wavelength_nm) == 0:
             return
         for wl_spin, resolved_label in zip(self.wavelength_spins, self.resolved_labels):
             band_index = image_source.resolve_band_index(
-                wl_spin.value(), UNIT_WAVELENGTH, self.wavelength_nm)
+                wl_spin.value(), UNIT_WAVELENGTH, wavelength_nm)
             resolved_label.setText(f"(band {band_index})")
 
     def _update_single_resolved_label(self):
-        if self.wavelength_nm is None or len(self.wavelength_nm) == 0:
+        wavelength_nm = self._effective_wavelength_nm()
+        if wavelength_nm is None or len(wavelength_nm) == 0:
             return
         band_index = image_source.resolve_band_index(
-            self.single_wavelength_spin.value(), UNIT_WAVELENGTH, self.wavelength_nm)
+            self.single_wavelength_spin.value(), UNIT_WAVELENGTH, wavelength_nm)
         self.single_resolved_label.setText(f"(band {band_index})")
 
     def set_config(self, config):
@@ -219,7 +242,7 @@ class _PanelRow(QWidget):
             unit = UNIT_WAVELENGTH if self.single_unit_combo.currentText().startswith("Wavelength") else UNIT_INDEX
             value = (self.single_wavelength_spin.value() if unit == UNIT_WAVELENGTH
                      else self.single_index_spin.value())
-            band = image_source.resolve_band_index(value, unit, self.wavelength_nm)
+            band = image_source.resolve_band_index(value, unit, self._effective_wavelength_nm())
             if not (1 <= band <= count):
                 return (f"{os.path.basename(self.path)}: band {band} is out of bounds "
                         f"(file has {count} band{'s' if count != 1 else ''}, valid range is 1-{count})")

@@ -20,9 +20,18 @@ UDP_PORT = 5005
 
 def main():
     parser = argparse.ArgumentParser(description="GPS-linked spectrum viewer.")
-    parser.add_argument("mf_filename", help="Path to the match-filter GeoTIFF file")
-    parser.add_argument("wavelength_filename", help="Path to the wavelength (.npy) file")
-    parser.add_argument("rfl_filename", help="Path to the reflectance cube file")
+    parser.add_argument(
+        "mf_filename",
+        help="Path to the match-filter georeferencing file (GeoTIFF, or an "
+             "AVIRIS/EMIT-DAAC netCDF4 file)")
+    parser.add_argument(
+        "rfl_filename",
+        help="Path to the reflectance cube file (GeoTIFF, or an "
+             "AVIRIS/EMIT-DAAC netCDF4 file)")
+    parser.add_argument(
+        "--wavelength-filename", default=None,
+        help="Path to a wavelength (.npy) file. Optional if rfl_filename is "
+             "a netCDF4 file with embedded wavelengths; required otherwise.")
     parser.add_argument(
         "--output-dir", default=None,
         help="Directory for this session's gps_log.csv and spectrum_log.csv "
@@ -32,7 +41,7 @@ def main():
     output_dir = args.output_dir or f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     os.makedirs(output_dir, exist_ok=True)
 
-    geo = GeoDataset(args.mf_filename, args.wavelength_filename, args.rfl_filename)
+    geo = GeoDataset(args.mf_filename, args.rfl_filename, args.wavelength_filename)
     gps_logger = GpsCsvLogger(os.path.join(output_dir, "gps_log.csv"))
     spectrum_logger = SpectrumCsvLogger(
         os.path.join(output_dir, "spectrum_log.csv"), geo.wavelength_nm)

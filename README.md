@@ -30,6 +30,10 @@ location or cursor, and save spectra with notes for later analysis.
 - **Offline-safe** — satellite basemap tiles are fetched on a background
   thread with a timeout, so missing wifi in the field never blocks or
   crashes the app.
+- **AVIRIS/EMIT DAAC netCDF4 support** — reflectance products downloaded
+  directly from the DAAC (raw sensor grid + GLT) are orthorectified and
+  read transparently alongside plain GeoTIFFs, anywhere a file is loaded.
+  Embedded per-band wavelengths are used automatically.
 
 ## Requirements
 
@@ -41,24 +45,25 @@ location or cursor, and save spectra with notes for later analysis.
   ```
 
   (`rasterio`, `numpy`, `matplotlib`, `contextily`, `pyproj`, `scikit-image`,
-  `PySide6`)
+  `PySide6`, `xarray`, `h5netcdf`)
 
 ## Usage
 
 ```
-python main.py <mf_filename> <wavelength_filename> <rfl_filename> [--output-dir DIR]
+python main.py <mf_filename> <rfl_filename> [--wavelength-filename FILE] [--output-dir DIR]
 ```
 
 | Argument | Description |
 |---|---|
-| `mf_filename` | Path to a GeoTIFF providing the georeferencing (CRS/transform/extent) for the session, and shown as the default Single Image panel. |
-| `wavelength_filename` | Path to a `.npy` file of per-band wavelengths (nm) matching `rfl_filename`'s band order. |
-| `rfl_filename` | Path to the hyperspectral reflectance cube. GPS tracking, hovering, and spectrum capture always read from this file. |
+| `mf_filename` | Path to a file providing the georeferencing for the session (GeoTIFF, or an AVIRIS/EMIT-DAAC netCDF4 file), and shown as the default Single Image panel. If its CRS is geographic (e.g. a netCDF4 ortho grid), the session automatically works in a computed UTM zone instead. |
+| `rfl_filename` | Path to the hyperspectral reflectance cube (GeoTIFF, or an AVIRIS/EMIT-DAAC netCDF4 file). GPS tracking, hovering, and spectrum capture always read from this file. |
+| `--wavelength-filename` | Path to a `.npy` file of per-band wavelengths (nm) matching `rfl_filename`'s band order. Optional if `rfl_filename` is a netCDF4 file with embedded wavelengths; required otherwise. An explicit value here always overrides a file's own embedded wavelengths. |
 | `--output-dir` | Directory for this session's `gps_log.csv` and `spectrum_log.csv`. Defaults to `./session_<timestamp>/`. |
 
 On startup the three default panels reproduce a classic match-filter / RGB /
 basemap layout; use the **Open Files** toolbar button to change any panel's
-file, type, or band selection at runtime.
+file, type, or band selection at runtime -- any panel can independently load
+a GeoTIFF or a netCDF4 file, in any mix.
 
 ### GPS input
 

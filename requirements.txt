@@ -5,3 +5,5 @@ contextily
 pyproj
 scikit-image
 PySide6
+xarray
+h5netcdf

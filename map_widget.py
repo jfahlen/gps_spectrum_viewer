@@ -173,17 +173,26 @@ class MapPanel(QWidget):
         panel.hover_marker, = panel.ax.plot(
             [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red')
 
+    def _wavelength_nm_for(self, config):
+        """A file's own embedded wavelengths (e.g. a netCDF4 cube) take
+        priority over the session-wide CLI wavelength array, since a panel
+        can show a different sensor/file than the one driving GPS tracking."""
+        own_wavelength_nm = image_source.try_read_wavelengths(config.path)
+        return own_wavelength_nm if own_wavelength_nm is not None else self.geo.wavelength_nm
+
     def _resolve_rgb_bands(self, config):
-        """Converts a config's raw R/G/B values into 1-based rasterio band
-        numbers, resolving nearest-wavelength matches against the CLI's
-        wavelength array when the config is in wavelength units."""
+        """Converts a config's raw R/G/B values into 1-based band numbers,
+        resolving nearest-wavelength matches when the config is in
+        wavelength units."""
+        wavelength_nm = self._wavelength_nm_for(config)
         return tuple(
-            image_source.resolve_band_index(v, config.band_unit, self.geo.wavelength_nm)
+            image_source.resolve_band_index(v, config.band_unit, wavelength_nm)
             for v in config.bands)
 
     def _resolve_single_band(self, config):
         value = config.single_band if config.single_band is not None else 1
-        return image_source.resolve_band_index(value, config.band_unit, self.geo.wavelength_nm)
+        wavelength_nm = self._wavelength_nm_for(config)
+        return image_source.resolve_band_index(value, config.band_unit, wavelength_nm)
 
     def _load_image_content(self, panel):
         config = panel.config
