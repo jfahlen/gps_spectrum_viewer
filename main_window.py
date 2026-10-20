@@ -3,12 +3,14 @@ from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QDockWidget, QLabel, QMainWindow, QToolBar
 
 from map_widget import MapPanel
+from open_files_dialog import OpenFilesDialog
 from save_spectrum_dialog import SaveSpectrumDialog
 from spectrum_widget import SpectrumPanel
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, geo_dataset, gps_listener, gps_logger, spectrum_logger, parent=None):
+    def __init__(self, geo_dataset, initial_panel_configs, gps_listener, gps_logger,
+                 spectrum_logger, parent=None):
         super().__init__(parent)
         self.geo = geo_dataset
         self.gps_listener = gps_listener
@@ -18,7 +20,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("GPS Spectrum Viewer")
 
-        self.map_panel = MapPanel(self.geo, self)
+        self.map_panel = MapPanel(self.geo, initial_panel_configs, self)
         self.setCentralWidget(self.map_panel)
 
         self.live_spectrum_panel = SpectrumPanel("Live (GPS) Spectrum", parent=self)
@@ -58,6 +60,12 @@ class MainWindow(QMainWindow):
         self.save_spectrum_action.triggered.connect(self.on_save_spectrum)
         toolbar.addAction(self.save_spectrum_action)
 
+        toolbar.addSeparator()
+
+        self.open_files_action = QAction("Open Files", self)
+        self.open_files_action.triggered.connect(self.on_open_files)
+        toolbar.addAction(self.open_files_action)
+
     def _center_on_screen(self, width, height):
         self.resize(width, height)
         screen_geometry = self.screen().availableGeometry() if self.screen() else None
@@ -93,6 +101,12 @@ class MainWindow(QMainWindow):
             spectrum = self.geo.spectrum_at(row, col)
             self.spectrum_logger.log(lat, lon, row, col, dialog.notes(), spectrum)
             self.status_label.setText(f"Saved spectrum #{capture_number} at row={row}, col={col}")
+
+    def on_open_files(self):
+        dialog = OpenFilesDialog(
+            self.map_panel.current_configs(), self.geo.wavelength_nm, parent=self)
+        if dialog.exec() == OpenFilesDialog.Accepted:
+            self.map_panel.reconfigure(dialog.get_configs())
 
     def closeEvent(self, event):
         self.gps_listener.stop()

@@ -1,14 +1,18 @@
-import numpy as np
 import rasterio
+import numpy as np
 from pyproj import Transformer
-
-from plot_utils import scale_for_rgb
 
 
 class GeoDataset:
     """
-    Loads and holds the GeoTIFF (match-filter) raster, the AVIRIS reflectance
-    cube, and the wavelength array for a session, plus lat/lon -> pixel lookups.
+    The fixed source of truth for GPS tracking, hovering, and spectrum
+    capture: the AVIRIS reflectance cube + wavelength array, plus the
+    match-filter GeoTIFF's georeferencing (CRS/transform/extent), which is
+    assumed to share the same pixel grid as the reflectance cube.
+
+    This is deliberately decoupled from what's actually displayed on
+    screen -- see map_widget.py/image_source.py, which load whatever files
+    the user configures via "Open Files" independently of this class.
     """
 
     def __init__(self, geotiff_path, wavelength_filename, rfl_path):
@@ -18,13 +22,9 @@ class GeoDataset:
         self.wavelength_nm = np.load(wavelength_filename)
 
         with rasterio.open(self.filepath) as src:
-            self.data = src.read(1)
             self.crs = src.crs
             self.epsg = src.crs.to_string()  # e.g., "EPSG:32611"
             self.transform = src.transform
-
-            if src.nodata is not None:
-                self.data = np.where(self.data == src.nodata, np.nan, self.data)
 
             # rasterio bounds are (left, bottom, right, top)
             # matplotlib extent wants (left, right, bottom, top)
@@ -34,13 +34,11 @@ class GeoDataset:
         with rasterio.open(self.rfl_path) as src:
             self.rfl = np.ascontiguousarray(src.read().transpose([1, 2, 0]))
 
-        self.rgb = scale_for_rgb(self.rfl[:, :, [220, 227, 235]])
-
         self._latlon_to_native = Transformer.from_crs("EPSG:4326", self.crs, always_xy=True)
 
     @property
     def shape(self):
-        return self.data.shape
+        return self.rfl.shape[:2]
 
     def native_xy_from_latlon(self, lat, lon):
         """Project a WGS84 lat/lon into this dataset's native CRS (x, y)."""

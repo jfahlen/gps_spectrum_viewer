@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from geo_data import GeoDataset
 from gps_listener import GpsListener
 from main_window import MainWindow
+from panel_config import BASEMAP, NULL, PanelConfig, RGB, SINGLE
 from recording import GpsCsvLogger, SpectrumCsvLogger
 
 UDP_IP = "127.0.0.1"
@@ -36,10 +37,19 @@ def main():
     spectrum_logger = SpectrumCsvLogger(
         os.path.join(output_dir, "spectrum_log.csv"), geo.wavelength_nm)
 
+    # Reproduces today's fixed 3-panel layout by default; the user can
+    # change any of these via the "Open Files" button.
+    initial_panel_configs = [
+        PanelConfig(kind=SINGLE, path=args.mf_filename),
+        PanelConfig(kind=RGB, path=args.rfl_filename, bands=(220, 227, 235)),
+        PanelConfig(kind=BASEMAP),
+        PanelConfig(kind=NULL),
+    ]
+
     app = QApplication(sys.argv)
 
     gps_listener = GpsListener(UDP_IP, UDP_PORT)
-    window = MainWindow(geo, gps_listener, gps_logger, spectrum_logger)
+    window = MainWindow(geo, initial_panel_configs, gps_listener, gps_logger, spectrum_logger)
     window.show()
 
     gps_listener.start()

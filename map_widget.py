@@ -1,81 +1,66 @@
 import contextily as cx
 import matplotlib.ticker as ticker
+import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+import image_source
 from basemap_fetcher import BASEMAP_ATTRIBUTION, BasemapFetcher
+from panel_config import BASEMAP, NULL, PanelConfig, RGB, SINGLE, UNIT_WAVELENGTH
 from plot_utils import OffsetLocator
+
+# Subplot grid for however many of the 4 possible windows are active.
+GRID_SHAPES = {1: (1, 1), 2: (1, 2), 3: (1, 3), 4: (1, 4)}
+
+
+class _Panel:
+    """One active display panel: its axes, its configuration, and the
+    marker/attribution artists that belong to it."""
+
+    def __init__(self, ax, config):
+        self.ax = ax
+        self.config = config
+        self.fix_marker = None
+        self.hover_marker = None
+        self.attribution_artist = None
+        self.load_succeeded = False
 
 
 class MapPanel(QWidget):
     """
-    Three synchronized panels: match-filter GeoTIFF, AVIRIS RGB, and an Esri
-    satellite basemap, with markers tracking the current GPS fix and the
-    hovered pixel.
+    Up to 4 synchronized panels, each independently showing a single-band
+    image, an RGB composite, a satellite basemap, or nothing -- configured
+    via MainWindow's "Open Files" dialog (see open_files_dialog.py). Markers
+    track the current GPS fix and the hovered pixel on every active panel.
+
+    GPS tracking / hovering / spectrum capture are driven entirely by
+    `geo_dataset` (the fixed CLI-provided mf/rfl/wavelength files), not by
+    whatever these panels happen to be displaying.
     """
 
     hover_pixel_changed = Signal(int, int)
     hover_cleared = Signal()
 
-    def __init__(self, geo_dataset, parent=None):
+    def __init__(self, geo_dataset, initial_configs, parent=None):
         super().__init__(parent)
         self.geo = geo_dataset
         self.xlim = None
         self.ylim = None
-        self._basemap_extent = None
-        self._basemap_request_id = 0
+        self._tick_anchor_xy = None
+        self._last_fix_xy = None
+        self._generation = 0
+        self._grid_shape = None
         self._active_basemap_fetchers = []
-        self._attribution_artist = None
+        self.panels = []
+        self._hover_markers = {}
 
         # 'compressed' layout is matplotlib's mode for a row of fixed-aspect
         # images: it squeezes out the dead space a normal layout leaves
         # around each equal-aspect subplot instead of just padding the figure.
         self.figure = Figure(figsize=(20, 7), layout='compressed')
         self.canvas = FigureCanvasQTAgg(self.figure)
-        self.ax_data, self.ax_rgb, self.ax_sat = self.figure.subplots(
-            1, 3, sharex=True, sharey=True)
-        for ax in (self.ax_data, self.ax_rgb, self.ax_sat):
-            ax.set_aspect('equal', adjustable='box')
-
-        self.data_im = self.ax_data.imshow(
-            self.geo.data,
-            extent=self.geo.extent,
-            origin='upper',
-            cmap='viridis',
-            interpolation='nearest',
-        )
-        self.ax_data.set_title(f"GeoTIFF ({self.geo.epsg})")
-
-        self.rgb_im = self.ax_rgb.imshow(
-            self.geo.rgb,
-            extent=self.geo.extent,
-            origin='upper',
-        )
-        self.ax_rgb.set_title("AV RGB")
-
-        self.ax_sat.set_title("Satellite (Esri World Imagery)")
-
-        self.data_marker, = self.ax_data.plot(
-            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False)
-        self.rgb_marker, = self.ax_rgb.plot(
-            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False)
-        self.sat_marker, = self.ax_sat.plot(
-            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False)
-
-        self.h_data_marker, = self.ax_data.plot(
-            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red')
-        self.h_rgb_marker, = self.ax_rgb.plot(
-            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red')
-        self.h_sat_marker, = self.ax_sat.plot(
-            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red')
-        self._hover_markers = {
-            self.ax_data: self.h_data_marker,
-            self.ax_rgb: self.h_rgb_marker,
-            self.ax_sat: self.h_sat_marker,
-        }
-
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
 
         layout = QVBoxLayout(self)
@@ -86,29 +71,132 @@ class MapPanel(QWidget):
         self.canvas.mpl_connect('axes_leave_event', self.on_leave)
         self.canvas.mpl_connect('motion_notify_event', self.on_hover)
 
-        self.update_basemap()
+        self.reconfigure(initial_configs)
 
-    def update_basemap(self):
-        """Kicks off an async fetch of satellite tiles for the current zoom
-        extent. Fetching happens on a background thread with a short network
-        timeout, so a slow or absent connection (e.g. no wifi in the field)
-        never blocks the GUI or crashes the app."""
-        extent = (self.ax_data.get_xlim(), self.ax_data.get_ylim())
-        if extent == self._basemap_extent:
+    def current_configs(self):
+        """The 4 panel-slot configs in display order, padded with Null."""
+        configs = [p.config for p in self.panels]
+        while len(configs) < 4:
+            configs.append(PanelConfig(kind=NULL))
+        return configs
+
+    def reconfigure(self, configs):
+        """Rebuilds the panel grid from a list of up to 4 PanelConfigs.
+        Keeps the Figure/Canvas/toolbar alive (only their contents are
+        rebuilt), so existing event connections and the surrounding Qt
+        layout don't need to be redone."""
+        prior_xlim = prior_ylim = None
+        if self.panels:
+            prior_xlim = self.panels[0].ax.get_xlim()
+            prior_ylim = self.panels[0].ax.get_ylim()
+
+        self.figure.clear()
+        self._generation += 1
+        generation = self._generation
+        self.panels = []
+
+        active_configs = [c for c in configs if c.kind != NULL]
+        n = len(active_configs)
+        self._grid_shape = GRID_SHAPES.get(n)
+
+        if n == 0:
+            self._hover_markers = {}
+            self.canvas.draw_idle()
             return
-        self._basemap_extent = extent
 
-        self._basemap_request_id += 1
-        request_id = self._basemap_request_id
-        xlim, ylim = extent
+        axes = np.atleast_1d(
+            self.figure.subplots(*self._grid_shape, sharex=True, sharey=True)
+        ).ravel()[:n]
 
-        self.ax_sat.set_title("Satellite (loading...)")
+        basemap_panels = []
+        any_image_loaded = False
+        for ax, config in zip(axes, active_configs):
+            ax.set_aspect('equal', adjustable='box')
+            panel = _Panel(ax, config)
+            self.panels.append(panel)
+            self._add_panel_markers(panel)
+
+            if config.kind == BASEMAP:
+                ax.set_title("Satellite (loading...)")
+                basemap_panels.append(panel)
+                continue
+
+            self._load_image_content(panel)
+            any_image_loaded = any_image_loaded or panel.load_succeeded
+
+        if prior_xlim is not None:
+            self.panels[0].ax.set_xlim(prior_xlim)
+            self.panels[0].ax.set_ylim(prior_ylim)
+        elif not any_image_loaded:
+            # No single/RGB panel to establish a sane initial extent (e.g.
+            # all-basemap, or every image failed to load) -- fall back to
+            # the known-good extent from the CLI's georeferenced mf file,
+            # so a basemap fetch never starts from a nonsensical 0-1 range.
+            x0, x1, y0, y1 = self.geo.extent
+            self.panels[0].ax.set_xlim(x0, x1)
+            self.panels[0].ax.set_ylim(y0, y1)
+
+        if self._tick_anchor_xy is not None:
+            self._apply_tick_formatting(self.panels[0].ax, *self._tick_anchor_xy)
+
+        if self._last_fix_xy is not None:
+            self._set_fix_markers(*self._last_fix_xy)
+
+        # Basemap fetches are kicked off last, once the shared view extent
+        # is finalized above.
+        for panel in basemap_panels:
+            self._fetch_basemap(panel, generation)
+
+        self._hover_markers = {p.ax: p.hover_marker for p in self.panels}
         self.canvas.draw_idle()
 
-        fetcher = BasemapFetcher(request_id, xlim, ylim, self.geo.epsg, parent=self)
+    def _add_panel_markers(self, panel):
+        panel.fix_marker, = panel.ax.plot(
+            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False)
+        panel.hover_marker, = panel.ax.plot(
+            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red')
+
+    def _resolve_rgb_bands(self, config):
+        """Converts a config's raw R/G/B values into 1-based rasterio band
+        numbers, resolving nearest-wavelength matches against the CLI's
+        wavelength array when the config is in wavelength units."""
+        if config.band_unit == UNIT_WAVELENGTH:
+            wavelength_nm = self.geo.wavelength_nm
+            return tuple(
+                int(np.argmin(np.abs(wavelength_nm - nm))) + 1 for nm in config.bands)
+        return tuple(int(b) for b in config.bands)
+
+    def _load_image_content(self, panel):
+        config = panel.config
+        try:
+            if config.kind == SINGLE:
+                data, extent = image_source.load_single_band(config.path, self.geo.crs)
+                panel.ax.imshow(
+                    data, extent=extent, origin='upper', cmap='viridis', interpolation='nearest')
+                panel.ax.set_title(config.display_name())
+                panel.load_succeeded = True
+            elif config.kind == RGB:
+                band_indices = self._resolve_rgb_bands(config)
+                data, extent = image_source.load_rgb_bands(config.path, band_indices, self.geo.crs)
+                panel.ax.imshow(data, extent=extent, origin='upper')
+                panel.ax.set_title(f"{config.display_name()} RGB {band_indices}")
+                panel.load_succeeded = True
+        except Exception as e:
+            panel.ax.set_title(f"{config.display_name()}: {e}")
+
+    def _fetch_basemap(self, panel, generation):
+        """Fetches satellite tiles for this panel's current extent on a
+        background thread (see basemap_fetcher.py) so it can never block
+        the GUI or hang the app offline."""
+        xlim = panel.ax.get_xlim()
+        ylim = panel.ax.get_ylim()
+
+        fetcher = BasemapFetcher(0, xlim, ylim, self.geo.epsg, parent=self)
         self._active_basemap_fetchers.append(fetcher)
-        fetcher.fetch_succeeded.connect(self._on_basemap_fetch_succeeded)
-        fetcher.fetch_failed.connect(self._on_basemap_fetch_failed)
+        fetcher.fetch_succeeded.connect(
+            lambda _rid, image, extent: self._on_basemap_fetch_succeeded(panel, generation, image, extent))
+        fetcher.fetch_failed.connect(
+            lambda _rid, message: self._on_basemap_fetch_failed(panel, generation, message))
         fetcher.finished.connect(lambda: self._cleanup_basemap_fetcher(fetcher))
         fetcher.start()
 
@@ -117,80 +205,75 @@ class MapPanel(QWidget):
             self._active_basemap_fetchers.remove(fetcher)
         fetcher.deleteLater()
 
-    def _on_basemap_fetch_succeeded(self, request_id, image, extent):
-        if request_id != self._basemap_request_id:
-            return  # superseded by a more recent pan/zoom
-        while self.ax_sat.images:
-            self.ax_sat.images[0].remove()
-        self.ax_sat.imshow(image, extent=extent, origin='upper')
-        self.ax_sat.set_xlim(self.ax_data.get_xlim())
-        self.ax_sat.set_ylim(self.ax_data.get_ylim())
-        self.ax_sat.set_title("Satellite (Esri World Imagery)")
-
-        # Re-added here (on the GUI thread) rather than inside add_basemap()
-        # on the background thread, since contextily renders attribution via
-        # a call to the global pyplot.draw(), which is only safe on the main
-        # thread.
-        if self._attribution_artist is not None:
-            self._attribution_artist.remove()
-        self._attribution_artist = cx.add_attribution(self.ax_sat, BASEMAP_ATTRIBUTION)
-
+    def _on_basemap_fetch_succeeded(self, panel, generation, image, extent):
+        if generation != self._generation:
+            return  # this panel was torn down by a later reconfigure
+        while panel.ax.images:
+            panel.ax.images[0].remove()
+        panel.ax.imshow(image, extent=extent, origin='upper')
+        panel.ax.set_xlim(self.panels[0].ax.get_xlim())
+        panel.ax.set_ylim(self.panels[0].ax.get_ylim())
+        panel.ax.set_title("Satellite (Esri World Imagery)")
+        panel.attribution_artist = cx.add_attribution(panel.ax, BASEMAP_ATTRIBUTION)
         self.canvas.draw_idle()
 
-    def _on_basemap_fetch_failed(self, request_id, message):
-        if request_id != self._basemap_request_id:
+    def _on_basemap_fetch_failed(self, panel, generation, message):
+        if generation != self._generation:
             return
         print(f"Warning: Could not fetch satellite imagery. ({message})")
-        self.ax_sat.set_title("Satellite (unavailable)")
+        panel.ax.set_title("Satellite (unavailable)")
         self.canvas.draw_idle()
 
     def _panel_aspect_ratio(self):
-        """Approximate width/height ratio of one of the three side-by-side
-        panels, from the canvas's current rendered size. Used so the initial
-        zoom window matches the panel's actual shape instead of being forced
+        """Approximate width/height ratio of one panel in the current grid,
+        from the canvas's current rendered size. Used so the initial zoom
+        window matches the panel's actual shape instead of being forced
         square (which would letterbox under equal-aspect scaling)."""
         canvas_width = self.canvas.width()
         canvas_height = self.canvas.height()
-        if canvas_width <= 0 or canvas_height <= 0:
+        if canvas_width <= 0 or canvas_height <= 0 or not self._grid_shape:
             return 1.0
-        num_panels = 3
-        return (canvas_width / num_panels) / canvas_height
+        rows, cols = self._grid_shape
+        return (canvas_width / cols) / (canvas_height / rows)
+
+    def _apply_tick_formatting(self, ax, x, y):
+        ax.xaxis.set_major_locator(OffsetLocator(offset=x, nbins=5))
+        ax.yaxis.set_major_locator(OffsetLocator(offset=y, nbins=5))
+        ax.xaxis.set_major_formatter(
+            ticker.FuncFormatter(lambda val, pos: f"{val - x:.0f}"))
+        ax.yaxis.set_major_formatter(
+            ticker.FuncFormatter(lambda val, pos: f"{val - y:.0f}"))
+
+    def _set_fix_markers(self, x, y):
+        for panel in self.panels:
+            panel.fix_marker.set_data([x], [y])
+            panel.fix_marker.set_visible(True)
 
     def update_location(self, row, col, x, y):
-        """Move the current-fix markers to (x, y); on the first fix, center
-        the view on it with a window matching the panel's own aspect ratio,
-        and relabel ticks relative to it."""
-        self.data_marker.set_data([x], [y])
-        self.data_marker.set_visible(True)
-        self.rgb_marker.set_data([x], [y])
-        self.rgb_marker.set_visible(True)
-        self.sat_marker.set_data([x], [y])
-        self.sat_marker.set_visible(True)
+        """Move the current-fix markers to (x, y) on every active panel; on
+        the first fix, center the view on it with a window matching the
+        panel's own aspect ratio, and relabel ticks relative to it."""
+        self._last_fix_xy = (x, y)
+        self._set_fix_markers(x, y)
 
-        if self.xlim is None:
+        if self.xlim is None and self.panels:
             half_height = 500  # meters of vertical padding around the fix
             half_width = half_height * self._panel_aspect_ratio()
-            self.ax_data.set_xlim([x - half_width, x + half_width])
-            self.ax_data.set_ylim([y - half_height, y + half_height])
+            ref_ax = self.panels[0].ax
+            ref_ax.set_xlim([x - half_width, x + half_width])
+            ref_ax.set_ylim([y - half_height, y + half_height])
 
-            self.xlim = self.ax_data.get_xlim()
-            self.ylim = self.ax_data.get_ylim()
-
-            self.ax_data.xaxis.set_major_locator(OffsetLocator(offset=x, nbins=5))
-            self.ax_data.yaxis.set_major_locator(OffsetLocator(offset=y, nbins=5))
-
-            self.ax_data.xaxis.set_major_formatter(
-                ticker.FuncFormatter(lambda val, pos: f"{val - x:.0f}"))
-            self.ax_data.yaxis.set_major_formatter(
-                ticker.FuncFormatter(lambda val, pos: f"{val - y:.0f}"))
+            self.xlim = ref_ax.get_xlim()
+            self.ylim = ref_ax.get_ylim()
+            self._tick_anchor_xy = (x, y)
+            self._apply_tick_formatting(ref_ax, x, y)
 
         self.canvas.draw_idle()
 
     def on_hover(self, event):
         """Translates geographic mouse coordinates back to GeoTIFF array
-        indices. Works no matter which of the three (shared-axes) panels the
-        cursor is over, and marks the hovered location with a red dot on the
-        other two panels."""
+        indices. Works no matter which active panel the cursor is over, and
+        marks the hovered location with a red dot on the other panels."""
         if self.canvas.toolbar is not None and self.canvas.toolbar.mode != '':
             return
 
