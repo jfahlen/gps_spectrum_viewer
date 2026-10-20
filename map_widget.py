@@ -15,6 +15,10 @@ from plot_utils import OffsetLocator
 # Subplot grid for however many of the 4 possible windows are active.
 GRID_SHAPES = {1: (1, 1), 2: (1, 2), 3: (1, 3), 4: (1, 4)}
 
+# When the GPS fix gets within this fraction of the view's half-width/
+# half-height from the edge, recenter the view on it.
+RECENTER_EDGE_MARGIN_FRACTION = 0.15
+
 
 class _Panel:
     """One active display panel: its axes, its configuration, and the
@@ -269,23 +273,50 @@ class MapPanel(QWidget):
     def update_location(self, row, col, x, y):
         """Move the current-fix markers to (x, y) on every active panel; on
         the first fix, center the view on it with a window matching the
-        panel's own aspect ratio, and relabel ticks relative to it."""
+        panel's own aspect ratio, and relabel ticks relative to it. On
+        later fixes, recenter the (shared) view on the fix, keeping the
+        current zoom level, once it nears the edge of the visible area."""
         self._last_fix_xy = (x, y)
         self._set_fix_markers(x, y)
 
-        if self.xlim is None and self.panels:
+        if not self.panels:
+            self.canvas.draw_idle()
+            return
+
+        ref_ax = self.panels[0].ax
+
+        if self.xlim is None:
             half_height = 500  # meters of vertical padding around the fix
             half_width = half_height * self._panel_aspect_ratio()
-            ref_ax = self.panels[0].ax
-            ref_ax.set_xlim([x - half_width, x + half_width])
-            ref_ax.set_ylim([y - half_height, y + half_height])
+            self._recenter_view(ref_ax, x, y, half_width, half_height)
+        else:
+            xlim = ref_ax.get_xlim()
+            ylim = ref_ax.get_ylim()
+            half_width = (xlim[1] - xlim[0]) / 2
+            half_height = (ylim[1] - ylim[0]) / 2
+            margin_x = half_width * RECENTER_EDGE_MARGIN_FRACTION
+            margin_y = half_height * RECENTER_EDGE_MARGIN_FRACTION
 
-            self.xlim = ref_ax.get_xlim()
-            self.ylim = ref_ax.get_ylim()
-            self._tick_anchor_xy = (x, y)
-            self._apply_tick_formatting(ref_ax, x, y)
+            near_edge = (
+                x <= xlim[0] + margin_x or x >= xlim[1] - margin_x or
+                y <= ylim[0] + margin_y or y >= ylim[1] - margin_y
+            )
+            if near_edge:
+                self._recenter_view(ref_ax, x, y, half_width, half_height)
 
         self.canvas.draw_idle()
+
+    def _recenter_view(self, ref_ax, x, y, half_width, half_height):
+        """Centers the shared view on (x, y), keeping the given half-width/
+        half-height (i.e. the current zoom level), and relabels ticks
+        relative to the new center."""
+        ref_ax.set_xlim([x - half_width, x + half_width])
+        ref_ax.set_ylim([y - half_height, y + half_height])
+
+        self.xlim = ref_ax.get_xlim()
+        self.ylim = ref_ax.get_ylim()
+        self._tick_anchor_xy = (x, y)
+        self._apply_tick_formatting(ref_ax, x, y)
 
     def on_hover(self, event):
         """Translates geographic mouse coordinates back to GeoTIFF array
