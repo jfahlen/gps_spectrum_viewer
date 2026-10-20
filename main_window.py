@@ -2,6 +2,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QDockWidget, QLabel, QMainWindow, QToolBar
 
+import collection_loader
 from map_widget import MapPanel
 from open_files_dialog import OpenFilesDialog
 from save_spectrum_dialog import SaveSpectrumDialog
@@ -17,6 +18,7 @@ class MainWindow(QMainWindow):
         self.gps_logger = gps_logger
         self.spectrum_logger = spectrum_logger
         self.last_fix = None  # (lat, lon, row, col)
+        self.collection_display_active = False
 
         self.setWindowTitle("GPS Spectrum Viewer")
 
@@ -42,6 +44,7 @@ class MainWindow(QMainWindow):
 
         self.map_panel.hover_pixel_changed.connect(self.on_hover_pixel_changed)
         self.map_panel.hover_cleared.connect(self.hover_spectrum_panel.clear)
+        self.map_panel.collection_marker_clicked.connect(self.on_collection_marker_clicked)
         self.gps_listener.fix_received.connect(self.on_fix_received)
 
         self._center_on_screen(1600, 900)
@@ -66,6 +69,13 @@ class MainWindow(QMainWindow):
         self.open_files_action.triggered.connect(self.on_open_files)
         toolbar.addAction(self.open_files_action)
 
+        toolbar.addSeparator()
+
+        self.collection_display_action = QAction("Collection Display", self)
+        self.collection_display_action.setCheckable(True)
+        self.collection_display_action.toggled.connect(self.on_collection_display_toggled)
+        toolbar.addAction(self.collection_display_action)
+
     def _center_on_screen(self, width, height):
         self.resize(width, height)
         screen_geometry = self.screen().availableGeometry() if self.screen() else None
@@ -75,16 +85,23 @@ class MainWindow(QMainWindow):
     def on_fix_received(self, lat, lon, raw_message):
         row, col, x, y = self.geo.pixel_from_latlon(lat, lon)
         if not self.geo.in_bounds(row, col):
-            self.status_label.setText(
-                f"Fix outside dataset bounds: lat={lat:.6f}, lon={lon:.6f}")
+            if not self.collection_display_active:
+                self.status_label.setText(
+                    f"Fix outside dataset bounds: lat={lat:.6f}, lon={lon:.6f}")
+            return
+
+        # GPS logging and save-spectrum eligibility never pause, even while
+        # Collection Display is reviewing past data -- only the live map/
+        # spectrum/status display freezes.
+        self.gps_logger.log(lat, lon, x, y, row, col)
+        self.last_fix = (lat, lon, row, col)
+        self.save_spectrum_action.setEnabled(True)
+
+        if self.collection_display_active:
             return
 
         self.map_panel.update_location(row, col, x, y)
         self.live_spectrum_panel.plot(self.geo.wavelength_nm, self.geo.spectrum_at(row, col))
-        self.gps_logger.log(lat, lon, x, y, row, col)
-
-        self.last_fix = (lat, lon, row, col)
-        self.save_spectrum_action.setEnabled(True)
         self.status_label.setText(f"Last fix: lat={lat:.6f}, lon={lon:.6f} (row={row}, col={col})")
 
     def on_hover_pixel_changed(self, row, col):
@@ -107,6 +124,27 @@ class MainWindow(QMainWindow):
             self.map_panel.current_configs(), self.geo.wavelength_nm, parent=self)
         if dialog.exec() == OpenFilesDialog.Accepted:
             self.map_panel.reconfigure(dialog.get_configs())
+
+    def on_collection_display_toggled(self, checked):
+        self.collection_display_active = checked
+
+        if checked:
+            track = collection_loader.load_gps_track(self.gps_logger.path)
+            points = collection_loader.load_spectrum_points(
+                self.spectrum_logger.path, self.geo)
+            self.map_panel.set_collection_mode(True, track, points)
+            self.status_label.setText(
+                f"Collection Display: {len(track)} GPS points, {len(points)} spectra")
+        else:
+            self.map_panel.set_collection_mode(False)
+            self.hover_spectrum_panel.clear()
+            self.status_label.setText("Collection Display off")
+
+    def on_collection_marker_clicked(self, point):
+        self.hover_spectrum_panel.plot(point["wavelength_nm"], point["spectrum"])
+        self.hover_spectrum_panel.ax.set_title(
+            f"Capture #{point['capture_number']} ({point['timestamp_utc']})")
+        self.hover_spectrum_panel.canvas.draw_idle()
 
     def closeEvent(self, event):
         self.gps_listener.stop()

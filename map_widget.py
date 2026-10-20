@@ -4,7 +4,8 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtGui import QCursor
+from PySide6.QtWidgets import QToolTip, QVBoxLayout, QWidget
 
 import image_source
 from basemap_fetcher import BASEMAP_ATTRIBUTION, BasemapFetcher
@@ -43,6 +44,7 @@ class MapPanel(QWidget):
 
     hover_pixel_changed = Signal(int, int)
     hover_cleared = Signal()
+    collection_marker_clicked = Signal(object)
 
     def __init__(self, geo_dataset, initial_configs, parent=None):
         super().__init__(parent)
@@ -56,6 +58,11 @@ class MapPanel(QWidget):
         self._active_basemap_fetchers = []
         self.panels = []
         self._hover_markers = {}
+
+        self._collection_mode = False
+        self._collection_gps_track = []
+        self._collection_spectrum_points = []
+        self._collection_artists = []
 
         # 'compressed' layout is matplotlib's mode for a row of fixed-aspect
         # images: it squeezes out the dead space a normal layout leaves
@@ -71,6 +78,7 @@ class MapPanel(QWidget):
 
         self.canvas.mpl_connect('axes_leave_event', self.on_leave)
         self.canvas.mpl_connect('motion_notify_event', self.on_hover)
+        self.canvas.mpl_connect('button_press_event', self.on_click)
 
         self.reconfigure(initial_configs)
 
@@ -149,6 +157,10 @@ class MapPanel(QWidget):
             self._fetch_basemap(panel, generation)
 
         self._hover_markers = {p.ax: p.hover_marker for p in self.panels}
+
+        if self._collection_mode:
+            self._draw_collection_overlay()
+
         self.canvas.draw_idle()
 
     def _add_panel_markers(self, panel):
@@ -278,8 +290,15 @@ class MapPanel(QWidget):
     def on_hover(self, event):
         """Translates geographic mouse coordinates back to GeoTIFF array
         indices. Works no matter which active panel the cursor is over, and
-        marks the hovered location with a red dot on the other panels."""
+        marks the hovered location with a red dot on the other panels.
+
+        In collection-display mode, live hovering is paused -- instead this
+        shows a tooltip with a nearby logged spectrum's metadata."""
         if self.canvas.toolbar is not None and self.canvas.toolbar.mode != '':
+            return
+
+        if self._collection_mode:
+            self._handle_collection_hover(event)
             return
 
         if event.inaxes not in self._hover_markers:
@@ -303,8 +322,111 @@ class MapPanel(QWidget):
 
     def on_leave(self, event):
         """Hides the hover marker when the cursor leaves the plotting area."""
+        if self._collection_mode:
+            QToolTip.hideText()
+            return
         self._hide_hover_markers()
         self.hover_cleared.emit()
+
+    def on_click(self, event):
+        """In collection-display mode, clicking near a logged spectrum
+        marker emits it for display; otherwise a no-op."""
+        if not self._collection_mode:
+            return
+        if self.canvas.toolbar is not None and self.canvas.toolbar.mode != '':
+            return
+        if event.inaxes not in {p.ax for p in self.panels}:
+            return
+
+        point = self._nearest_collection_point(event.inaxes, event.x, event.y)
+        if point is not None:
+            self.collection_marker_clicked.emit(point)
+
+    def _nearest_collection_point(self, ax, event_x, event_y, threshold_px=10):
+        """Finds the logged spectrum point nearest the given screen
+        position (in display/pixel coordinates, as matplotlib events
+        report them) on `ax`, within `threshold_px`. Returns None if
+        nothing is close enough."""
+        best_point = None
+        best_dist = threshold_px
+        for point in self._collection_spectrum_points:
+            px, py = ax.transData.transform((point["x"], point["y"]))
+            dist = ((px - event_x) ** 2 + (py - event_y) ** 2) ** 0.5
+            if dist <= best_dist:
+                best_dist = dist
+                best_point = point
+        return best_point
+
+    def _handle_collection_hover(self, event):
+        if event.inaxes not in {p.ax for p in self.panels}:
+            QToolTip.hideText()
+            return
+
+        point = self._nearest_collection_point(event.inaxes, event.x, event.y)
+        if point is None:
+            QToolTip.hideText()
+            return
+
+        text = (
+            f"Capture #{point['capture_number']}\n"
+            f"{point['timestamp_utc']}\n"
+            f"lat={point['lat']:.6f}, lon={point['lon']:.6f}\n"
+            f"row={point['row']}, col={point['col']}\n"
+            f"notes: {point['notes']}"
+        )
+        QToolTip.showText(QCursor.pos(), text, self.canvas)
+
+    def set_collection_mode(self, active, gps_track=None, spectrum_points=None):
+        """Toggles collection-display review mode: when active, pauses live
+        hover/GPS-fix interactions and overlays a GPS track line + per-
+        capture markers (from logged CSV data) on every active panel."""
+        self._collection_mode = active
+        self._hide_hover_markers()
+        QToolTip.hideText()
+
+        if active:
+            self._collection_gps_track = gps_track or []
+            self._collection_spectrum_points = spectrum_points or []
+            self._draw_collection_overlay()
+        else:
+            self._clear_collection_overlay()
+            self._collection_gps_track = []
+            self._collection_spectrum_points = []
+
+        self.canvas.draw_idle()
+
+    def _clear_collection_overlay(self):
+        # Artists may already be gone if the figure was torn down by
+        # reconfigure()'s figure.clear() since they were drawn (that call
+        # destroys the old axes and everything on them).
+        for artist in self._collection_artists:
+            try:
+                artist.remove()
+            except NotImplementedError:
+                pass
+        self._collection_artists = []
+
+    def _draw_collection_overlay(self):
+        """Draws the GPS track line + spectrum-capture markers on every
+        active panel. Called both when collection mode is first turned on
+        and after a reconfigure() while already in collection mode (so
+        swapping files via Open Files doesn't lose the overlay)."""
+        self._clear_collection_overlay()
+
+        track_x = [x for x, _y in self._collection_gps_track]
+        track_y = [y for _x, y in self._collection_gps_track]
+        point_x = [p["x"] for p in self._collection_spectrum_points]
+        point_y = [p["y"] for p in self._collection_spectrum_points]
+
+        for panel in self.panels:
+            if track_x:
+                line, = panel.ax.plot(track_x, track_y, '-', color='yellow', zorder=11)
+                self._collection_artists.append(line)
+            if point_x:
+                scatter = panel.ax.scatter(
+                    point_x, point_y, marker='^', color='magenta', edgecolor='black',
+                    zorder=12, picker=False)
+                self._collection_artists.append(scatter)
 
     def _hide_hover_markers(self):
         markers = self._hover_markers.values()
