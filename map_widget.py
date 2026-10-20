@@ -3,7 +3,7 @@ import matplotlib.ticker as ticker
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QToolTip, QVBoxLayout, QWidget
 
@@ -32,6 +32,7 @@ class _Panel:
         self.attribution_artist = None
         self.load_succeeded = False
         self.load_error = None
+        self.fetch_request_id = 0
 
 
 class MapPanel(QWidget):
@@ -60,8 +61,23 @@ class MapPanel(QWidget):
         self._generation = 0
         self._grid_shape = None
         self._active_basemap_fetchers = []
+        self._basemap_panels = []
         self.panels = []
         self._hover_markers = {}
+
+        # Re-fetching a basemap on every intermediate pan/zoom frame would
+        # flood the network; debounce so only the final view after the user
+        # pauses actually triggers a fetch at that resolution.
+        self._basemap_refresh_timer = QTimer(self)
+        self._basemap_refresh_timer.setSingleShot(True)
+        self._basemap_refresh_timer.setInterval(400)
+        self._basemap_refresh_timer.timeout.connect(self._refresh_basemaps)
+        # Guards against our own programmatic xlim/ylim restores (after a
+        # basemap image lands) from being mistaken for user-driven pan/zoom
+        # and re-triggering another fetch -- which would otherwise loop
+        # forever, since matplotlib fires xlim_changed/ylim_changed even
+        # when restoring the same value.
+        self._suppress_view_change_handling = False
 
         self._collection_mode = False
         self._collection_gps_track = []
@@ -114,6 +130,7 @@ class MapPanel(QWidget):
 
         if n == 0:
             self._hover_markers = {}
+            self._basemap_panels = []
             self.canvas.draw_idle()
             return
 
@@ -121,7 +138,7 @@ class MapPanel(QWidget):
             self.figure.subplots(*self._grid_shape, sharex=True, sharey=True)
         ).ravel()[:n]
 
-        basemap_panels = []
+        self._basemap_panels = []
         any_image_loaded = False
         for ax, config in zip(axes, active_configs):
             ax.set_aspect('equal', adjustable='box')
@@ -131,7 +148,7 @@ class MapPanel(QWidget):
 
             if config.kind == BASEMAP:
                 ax.set_title("Satellite (loading...)")
-                basemap_panels.append(panel)
+                self._basemap_panels.append(panel)
                 continue
 
             self._load_image_content(panel)
@@ -157,8 +174,15 @@ class MapPanel(QWidget):
 
         # Basemap fetches are kicked off last, once the shared view extent
         # is finalized above.
-        for panel in basemap_panels:
+        for panel in self._basemap_panels:
             self._fetch_basemap(panel, generation)
+
+        # Re-fetch at an appropriate resolution whenever the shared view
+        # changes (pan/zoom), instead of just stretching the one image
+        # fetched at panel-creation time to fill whatever zoom level the
+        # user ends up at.
+        self.panels[0].ax.callbacks.connect('xlim_changed', self._on_view_changed)
+        self.panels[0].ax.callbacks.connect('ylim_changed', self._on_view_changed)
 
         self._hover_markers = {p.ax: p.hover_marker for p in self.panels}
 
@@ -217,16 +241,24 @@ class MapPanel(QWidget):
     def _fetch_basemap(self, panel, generation):
         """Fetches satellite tiles for this panel's current extent on a
         background thread (see basemap_fetcher.py) so it can never block
-        the GUI or hang the app offline."""
+        the GUI or hang the app offline. contextily picks tile resolution
+        ('zoom') from the extent passed in, so re-fetching at the current
+        view (see _on_view_changed/_refresh_basemaps) is what keeps the
+        basemap's resolution appropriate as the user pans/zooms, instead of
+        just stretching one fixed-resolution image fetched at panel-
+        creation time."""
         xlim = panel.ax.get_xlim()
         ylim = panel.ax.get_ylim()
 
-        fetcher = BasemapFetcher(0, xlim, ylim, self.geo.epsg, parent=self)
+        panel.fetch_request_id += 1
+        request_id = panel.fetch_request_id
+
+        fetcher = BasemapFetcher(request_id, xlim, ylim, self.geo.epsg, parent=self)
         self._active_basemap_fetchers.append(fetcher)
         fetcher.fetch_succeeded.connect(
-            lambda _rid, image, extent: self._on_basemap_fetch_succeeded(panel, generation, image, extent))
+            lambda rid, image, extent: self._on_basemap_fetch_succeeded(panel, generation, rid, image, extent))
         fetcher.fetch_failed.connect(
-            lambda _rid, message: self._on_basemap_fetch_failed(panel, generation, message))
+            lambda rid, message: self._on_basemap_fetch_failed(panel, generation, rid, message))
         fetcher.finished.connect(lambda: self._cleanup_basemap_fetcher(fetcher))
         fetcher.start()
 
@@ -235,23 +267,53 @@ class MapPanel(QWidget):
             self._active_basemap_fetchers.remove(fetcher)
         fetcher.deleteLater()
 
-    def _on_basemap_fetch_succeeded(self, panel, generation, image, extent):
-        if generation != self._generation:
-            return  # this panel was torn down by a later reconfigure
+    def _on_basemap_fetch_succeeded(self, panel, generation, request_id, image, extent):
+        if generation != self._generation or request_id != panel.fetch_request_id:
+            return  # torn down by a later reconfigure, or superseded by a newer pan/zoom
+
+        # imshow() autoscales the axes to the new image's extent; since the
+        # view is shared across panels, restore the view that was current
+        # right before this fetch started so a (possibly already-superseded)
+        # fetch landing doesn't snap the whole shared view back. Suppressed
+        # so this programmatic restore isn't mistaken for a user pan/zoom
+        # and doesn't re-trigger another fetch.
+        xlim = panel.ax.get_xlim()
+        ylim = panel.ax.get_ylim()
+
         while panel.ax.images:
             panel.ax.images[0].remove()
         panel.ax.imshow(image, extent=extent, origin='upper')
-        panel.ax.set_xlim(self.panels[0].ax.get_xlim())
-        panel.ax.set_ylim(self.panels[0].ax.get_ylim())
+
+        self._suppress_view_change_handling = True
+        try:
+            panel.ax.set_xlim(xlim)
+            panel.ax.set_ylim(ylim)
+        finally:
+            self._suppress_view_change_handling = False
+
         panel.ax.set_title("Satellite (Esri World Imagery)")
         panel.attribution_artist = cx.add_attribution(panel.ax, BASEMAP_ATTRIBUTION)
         self.canvas.draw_idle()
 
-    def _on_basemap_fetch_failed(self, panel, generation, message):
-        if generation != self._generation:
+    def _on_basemap_fetch_failed(self, panel, generation, request_id, message):
+        if generation != self._generation or request_id != panel.fetch_request_id:
             return
         print(f"Warning: Could not fetch satellite imagery. ({message})")
         panel.ax.set_title("Satellite (unavailable)")
+        self.canvas.draw_idle()
+
+    def _on_view_changed(self, _ax):
+        if self._basemap_panels and not self._suppress_view_change_handling:
+            self._basemap_refresh_timer.start()
+
+    def _refresh_basemaps(self):
+        """Re-fetches every basemap panel at the view's current extent, so
+        resolution stays appropriate after a pan/zoom instead of showing a
+        stretched/blurry image fetched at a different zoom level."""
+        generation = self._generation
+        for panel in self._basemap_panels:
+            panel.ax.set_title("Satellite (loading...)")
+            self._fetch_basemap(panel, generation)
         self.canvas.draw_idle()
 
     def _panel_aspect_ratio(self):
