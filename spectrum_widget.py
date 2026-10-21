@@ -2,6 +2,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolb
 from matplotlib.figure import Figure
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+from plot_utils import shrink_toolbar_icons
+
 
 class SpectrumPanel(QWidget):
     """A single embedded spectrum plot (wavelength vs. reflectance), with its
@@ -20,6 +22,7 @@ class SpectrumPanel(QWidget):
         self._has_plotted = False
 
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
+        shrink_toolbar_icons(self.toolbar)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

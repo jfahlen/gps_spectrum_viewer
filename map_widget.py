@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QToolTip, QVBoxLayout, QWidget
 import image_source
 from basemap_fetcher import BASEMAP_ATTRIBUTION, BasemapFetcher
 from panel_config import BASEMAP, NULL, PanelConfig, RGB, SINGLE
-from plot_utils import OffsetLocator
+from plot_utils import OffsetLocator, shrink_toolbar_icons
 
 # Subplot grid for however many of the 4 possible windows are active.
 GRID_SHAPES = {1: (1, 1), 2: (1, 2), 3: (1, 3), 4: (1, 4)}
@@ -92,6 +92,7 @@ class MapPanel(QWidget):
         self.figure = Figure(figsize=(20, 7), layout='compressed')
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
+        shrink_toolbar_icons(self.toolbar)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

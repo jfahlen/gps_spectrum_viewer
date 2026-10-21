@@ -1,6 +1,19 @@
 import numpy as np
 import matplotlib.ticker as ticker
 import skimage
+from PySide6.QtCore import QSize
+
+# Matplotlib's NavigationToolbar2QT defaults to 24px icons. Shrinking them
+# frees up horizontal space for the toolbar's cursor-position label (which
+# has an Expanding size policy and absorbs whatever width the buttons no
+# longer need), so that label has enough room to show a few extra digits
+# without the toolbar reflowing/resizing -- that reflow is what made the
+# surrounding dock widget visibly wiggle as the cursor moved.
+TOOLBAR_ICON_SIZE = QSize(18, 18)
+
+
+def shrink_toolbar_icons(toolbar):
+    toolbar.setIconSize(TOOLBAR_ICON_SIZE)
 
 
 class OffsetLocator(ticker.MaxNLocator):
