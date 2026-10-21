@@ -35,7 +35,38 @@ current location or cursor, and save spectra with notes for later analysis.
   read transparently alongside plain GeoTIFFs, anywhere a file is loaded.
   Embedded per-band wavelengths are used automatically.
 
-## Requirements
+## Install
+
+The easiest way to install the app is with
+[`pipx`](https://pipx.pypa.io/) (install it once per
+[its instructions](https://pipx.pypa.io/stable/installation/) -- on macOS,
+`brew install pipx`; on Windows, `py -m pip install --user pipx` then
+`py -m pipx ensurepath`), then:
+
+```
+pipx install git+git@github.jpl.nasa.gov:jfahlen/gps_spectrum_viewer.git
+```
+
+This installs the app and all of its dependencies into their own isolated
+environment (no manual virtualenv, and nothing else on your machine is
+affected), and puts a `gps-spectrum-viewer` command on your PATH. Run it
+the same way as `python main.py` below, just with `gps-spectrum-viewer` in
+place of `python main.py`:
+
+```
+gps-spectrum-viewer <spectral_cube_filename> [--extra-filename FILE]... [--wavelength-filename FILE] [--output-dir DIR]
+```
+
+Note: `rasterio` wraps GDAL, whose Windows wheels have occasionally had
+DLL conflicts when mixed with a conda environment or another GDAL install
+on PATH -- pipx's isolated environment avoids that by construction, so
+this is only a concern if you install via plain `pip` instead.
+
+Requires Python 3.9+. (This installs from the repository above, which is
+on JPL's internal GitHub Enterprise -- reachable only from the JPL network/
+VPN with access to that repo, not the public internet.)
+
+## Requirements (for development)
 
 - Python 3.9+
 - Dependencies in `requirements.txt`:

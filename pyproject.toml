@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gps-spectrum-viewer"
+version = "0.1.0"
+description = "A field tool for linking a live GPS feed to hyperspectral/multispectral imagery."
+requires-python = ">=3.9"
+dependencies = [
+    "rasterio",
+    "numpy",
+    "matplotlib",
+    "contextily",
+    "pyproj",
+    "scikit-image",
+    "PySide6",
+    "xarray",
+    "h5netcdf",
+]
+
+[project.scripts]
+gps-spectrum-viewer = "main:main"
+
+[tool.setuptools]
+py-modules = [
+    "basemap_fetcher",
+    "collection_loader",
+    "geo_data",
+    "gps_listener",
+    "image_source",
+    "main",
+    "main_window",
+    "map_widget",
+    "netcdf_source",
+    "open_files_dialog",
+    "panel_config",
+    "path_picker",
+    "plot_utils",
+    "recording",
+    "save_spectrum_dialog",
+    "spectrum_widget",
+    "startup_dialog",
+]
