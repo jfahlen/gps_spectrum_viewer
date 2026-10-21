@@ -33,6 +33,7 @@ class SpectrumPanel(QWidget):
         self.ax.set_title(self.title)
         self.ax.set_xlabel("Wavelength (nm)")
         self.ax.set_ylabel("Reflectance")
+        self.ax.set_ylim(0, 1)
 
     def plot(self, wavelength_nm, spectrum):
         # Preserve the user's current pan/zoom across live updates (e.g. a
