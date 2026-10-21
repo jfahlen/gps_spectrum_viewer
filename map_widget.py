@@ -105,6 +105,18 @@ class MapPanel(QWidget):
 
         self.reconfigure(initial_configs)
 
+    def showEvent(self, event):
+        """The panel grid is built in reconfigure() while the window is
+        still unshown, against whatever placeholder size the canvas has
+        before the real window geometry is applied. A mouse-move arriving
+        before the first real draw after show() would hit-test against
+        that stale axes geometry -- resolving to the wrong pixel (or
+        nothing) until some other draw (e.g. the first GPS fix) happened to
+        fix it up. Force a synchronous draw now, once the canvas has its
+        final on-screen size, so hovering works correctly from the start."""
+        super().showEvent(event)
+        self.canvas.draw()
+
     def current_configs(self):
         """The 4 panel-slot configs in display order, padded with Null."""
         configs = [p.config for p in self.panels]
