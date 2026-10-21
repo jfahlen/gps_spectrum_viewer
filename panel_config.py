@@ -23,12 +23,19 @@ class PanelConfig:
     wavelength array is available (see image_source.resolve_band_index),
     not here. `single_band` of None means "band 1" (the default for a
     single-band file).
+
+    `is_spectrum_source` is purely informational: it marks the one panel
+    (set once at startup) whose file is the app's GeoDataset.cube_path --
+    the file GPS hover/save-spectrum actually read from. Changing what a
+    panel displays never changes what feeds hover/save-spectrum, since
+    those are driven by GeoDataset independently of panel configs.
     """
     kind: str = NULL
     path: Optional[str] = None
     band_unit: str = UNIT_INDEX
     bands: Optional[Tuple[float, float, float]] = None
     single_band: Optional[float] = None
+    is_spectrum_source: bool = False
 
     def display_name(self):
         if not self.path:

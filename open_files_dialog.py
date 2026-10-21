@@ -25,8 +25,10 @@ class _PanelRow(QWidget):
 
     def __init__(self, title, wavelength_nm, parent=None):
         super().__init__(parent)
+        self.base_title = title
         self.wavelength_nm = wavelength_nm
         self.path = None
+        self.is_spectrum_source = False
 
         self.path_edit = QLineEdit()
         self.path_edit.setPlaceholderText("(no file) -- type, paste, or Browse...")
@@ -96,8 +98,10 @@ class _PanelRow(QWidget):
         single_layout.addWidget(self.single_wavelength_spin)
         single_layout.addWidget(self.single_resolved_label)
 
+        self.title_label = QLabel(title)
+
         outer = QHBoxLayout(self)
-        outer.addWidget(QLabel(title))
+        outer.addWidget(self.title_label)
         outer.addWidget(self.path_edit, 1)
         outer.addWidget(self.browse_button)
         outer.addWidget(self.type_combo)
@@ -203,8 +207,18 @@ class _PanelRow(QWidget):
             self.single_wavelength_spin.value(), UNIT_WAVELENGTH, wavelength_nm)
         self.single_resolved_label.setText(f"(band {band_index})")
 
+    def _update_title_label(self):
+        if self.is_spectrum_source:
+            self.title_label.setText(f"{self.base_title} (spectral data cube — used for hover & save spectrum)")
+            self.title_label.setStyleSheet("font-weight: bold;")
+        else:
+            self.title_label.setText(self.base_title)
+            self.title_label.setStyleSheet("")
+
     def set_config(self, config):
         self.path = config.path
+        self.is_spectrum_source = config.is_spectrum_source
+        self._update_title_label()
         self.path_edit.setText(config.path or "")
         self.type_combo.setCurrentText(KIND_TO_LABEL.get(config.kind, "Null"))
         if config.path:
@@ -257,24 +271,28 @@ class _PanelRow(QWidget):
         if kind == RGB:
             is_wavelength = self.unit_combo.currentText().startswith("Wavelength")
             if is_wavelength:
-                return PanelConfig(
+                config = PanelConfig(
                     kind=RGB, path=self.path, band_unit=UNIT_WAVELENGTH,
                     bands=tuple(spin.value() for spin in self.wavelength_spins))
-            return PanelConfig(
-                kind=RGB, path=self.path, band_unit=UNIT_INDEX,
-                bands=tuple(spin.value() for spin in self.index_spins))
-
-        if kind == SINGLE:
+            else:
+                config = PanelConfig(
+                    kind=RGB, path=self.path, band_unit=UNIT_INDEX,
+                    bands=tuple(spin.value() for spin in self.index_spins))
+        elif kind == SINGLE:
             is_wavelength = self.single_unit_combo.currentText().startswith("Wavelength")
             if is_wavelength:
-                return PanelConfig(
+                config = PanelConfig(
                     kind=SINGLE, path=self.path, band_unit=UNIT_WAVELENGTH,
                     single_band=self.single_wavelength_spin.value())
-            return PanelConfig(
-                kind=SINGLE, path=self.path, band_unit=UNIT_INDEX,
-                single_band=self.single_index_spin.value())
+            else:
+                config = PanelConfig(
+                    kind=SINGLE, path=self.path, band_unit=UNIT_INDEX,
+                    single_band=self.single_index_spin.value())
+        else:
+            config = PanelConfig(kind=kind)
 
-        return PanelConfig(kind=kind)
+        config.is_spectrum_source = self.is_spectrum_source
+        return config
 
 
 class OpenFilesDialog(QDialog):

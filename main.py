@@ -6,56 +6,87 @@ from datetime import datetime
 import matplotlib
 matplotlib.use("QtAgg")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog
 
 from geo_data import GeoDataset
 from gps_listener import GpsListener
 from main_window import MainWindow
 from panel_config import BASEMAP, NULL, PanelConfig, RGB, SINGLE
 from recording import GpsCsvLogger, SpectrumCsvLogger
+from startup_dialog import StartupDialog
 
 UDP_IP = "127.0.0.1"
 UDP_PORT = 5005
+
+MAX_PANELS = 4
+DEFAULT_RGB_BANDS = (220, 227, 235)
+
+
+def build_initial_panel_configs(cube_filename, extra_filenames):
+    """Slot 0 is always the spectral cube (shown as RGB by default, marked
+    is_spectrum_source); one Single Image panel per extra file; a trailing
+    Basemap panel if there's room; the rest padded with Null."""
+    configs = [
+        PanelConfig(kind=RGB, path=cube_filename, bands=DEFAULT_RGB_BANDS, is_spectrum_source=True)
+    ]
+    for extra_filename in extra_filenames[:MAX_PANELS - 1]:
+        configs.append(PanelConfig(kind=SINGLE, path=extra_filename))
+    if len(configs) < MAX_PANELS:
+        configs.append(PanelConfig(kind=BASEMAP))
+    while len(configs) < MAX_PANELS:
+        configs.append(PanelConfig(kind=NULL))
+    return configs
 
 
 def main():
     parser = argparse.ArgumentParser(description="GPS-linked spectrum viewer.")
     parser.add_argument(
-        "mf_filename",
-        help="Path to the match-filter georeferencing file (GeoTIFF, or an "
-             "AVIRIS/EMIT-DAAC netCDF4 file)")
+        "spectral_cube_filename", nargs="?", default=None,
+        help="Path to the hyperspectral/multispectral cube (GeoTIFF, or an "
+             "AVIRIS/EMIT-DAAC netCDF4 file) used for GPS hover and "
+             "spectrum capture. If omitted, a file-selection dialog is "
+             "shown on startup.")
     parser.add_argument(
-        "rfl_filename",
-        help="Path to the reflectance cube file (GeoTIFF, or an "
-             "AVIRIS/EMIT-DAAC netCDF4 file)")
+        "--extra-filename", action="append", default=[], dest="extra_filenames",
+        help="Path to an additional display-only file (e.g. a single-band "
+             "image). May be given multiple times, up to the remaining "
+             "panel budget.")
     parser.add_argument(
         "--wavelength-filename", default=None,
-        help="Path to a wavelength (.npy) file. Optional if rfl_filename is "
-             "a netCDF4 file with embedded wavelengths; required otherwise.")
+        help="Path to a wavelength (.npy) file. Optional if "
+             "spectral_cube_filename is a netCDF4 file with embedded "
+             "wavelengths; required otherwise.")
     parser.add_argument(
         "--output-dir", default=None,
         help="Directory for this session's gps_log.csv and spectrum_log.csv "
              "(default: ./session_<timestamp>/)")
     args = parser.parse_args()
 
+    app = QApplication(sys.argv)
+
+    if args.spectral_cube_filename is None:
+        dialog = StartupDialog()
+        if dialog.exec() != QDialog.Accepted:
+            sys.exit(0)
+        args.spectral_cube_filename = dialog.cube_filename()
+        georef_filename = dialog.georef_filename()
+        args.wavelength_filename = dialog.wavelength_filename()
+        extra_filename = dialog.extra_filename()
+        args.extra_filenames = [extra_filename] if extra_filename else []
+        args.output_dir = dialog.output_dir() or args.output_dir
+    else:
+        georef_filename = None
+
     output_dir = args.output_dir or f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     os.makedirs(output_dir, exist_ok=True)
 
-    geo = GeoDataset(args.mf_filename, args.rfl_filename, args.wavelength_filename)
+    geo = GeoDataset(args.spectral_cube_filename, args.wavelength_filename, georef_filename)
     gps_logger = GpsCsvLogger(os.path.join(output_dir, "gps_log.csv"))
     spectrum_logger = SpectrumCsvLogger(
         os.path.join(output_dir, "spectrum_log.csv"), geo.wavelength_nm)
 
-    # Reproduces today's fixed 3-panel layout by default; the user can
-    # change any of these via the "Open Files" button.
-    initial_panel_configs = [
-        PanelConfig(kind=SINGLE, path=args.mf_filename),
-        PanelConfig(kind=RGB, path=args.rfl_filename, bands=(220, 227, 235)),
-        PanelConfig(kind=BASEMAP),
-        PanelConfig(kind=NULL),
-    ]
-
-    app = QApplication(sys.argv)
+    initial_panel_configs = build_initial_panel_configs(
+        args.spectral_cube_filename, args.extra_filenames)
 
     gps_listener = GpsListener(UDP_IP, UDP_PORT)
     window = MainWindow(geo, initial_panel_configs, gps_listener, gps_logger, spectrum_logger)

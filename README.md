@@ -1,9 +1,9 @@
 # GPS Spectrum Viewer
 
 A field tool for linking a live GPS feed to hyperspectral imagery: watch your
-position move across a match-filter map, an RGB composite, and a satellite
-basemap in real time, inspect the reflectance spectrum under your current
-location or cursor, and save spectra with notes for later analysis.
+position move across an RGB composite, additional display panels, and a
+satellite basemap in real time, inspect the reflectance spectrum under your
+current location or cursor, and save spectra with notes for later analysis.
 
 ## Features
 
@@ -50,20 +50,28 @@ location or cursor, and save spectra with notes for later analysis.
 ## Usage
 
 ```
-python main.py <mf_filename> <rfl_filename> [--wavelength-filename FILE] [--output-dir DIR]
+python main.py <spectral_cube_filename> [--extra-filename FILE]... [--wavelength-filename FILE] [--output-dir DIR]
 ```
+
+Only one file is required: a spectral data cube. Everything else is optional.
+If no arguments are given at all, a startup dialog collects the same inputs
+(plus an optional separate georeferencing file) before the main window opens.
 
 | Argument | Description |
 |---|---|
-| `mf_filename` | Path to a file providing the georeferencing for the session (GeoTIFF, or an AVIRIS/EMIT-DAAC netCDF4 file), and shown as the default Single Image panel. If its CRS is geographic (e.g. a netCDF4 ortho grid), the session automatically works in a computed UTM zone instead. |
-| `rfl_filename` | Path to the hyperspectral reflectance cube (GeoTIFF, or an AVIRIS/EMIT-DAAC netCDF4 file). GPS tracking, hovering, and spectrum capture always read from this file. |
-| `--wavelength-filename` | Path to a `.npy` file of per-band wavelengths (nm) matching `rfl_filename`'s band order. Optional if `rfl_filename` is a netCDF4 file with embedded wavelengths; required otherwise. An explicit value here always overrides a file's own embedded wavelengths. |
+| `spectral_cube_filename` | Path to the hyperspectral/multispectral cube (GeoTIFF, or an AVIRIS/EMIT-DAAC netCDF4 file). GPS tracking, hovering, and spectrum capture always read from this file. It also establishes the session's georeferencing (CRS/transform/extent) by default. If its CRS is geographic (e.g. a netCDF4 ortho grid), the session automatically works in a computed UTM zone instead. |
+| `--extra-filename` | Path to an additional display-only file (e.g. a single-band match-filter image). May be given multiple times, up to the remaining panel budget (4 panels total, including the cube itself). |
+| `--wavelength-filename` | Path to a `.npy` file of per-band wavelengths (nm) matching the cube's band order. Optional if the cube is a netCDF4 file with embedded wavelengths; required otherwise. An explicit value here always overrides a file's own embedded wavelengths. |
 | `--output-dir` | Directory for this session's `gps_log.csv` and `spectrum_log.csv`. Defaults to `./session_<timestamp>/`. |
 
-On startup the three default panels reproduce a classic match-filter / RGB /
-basemap layout; use the **Open Files** toolbar button to change any panel's
-file, type, or band selection at runtime -- any panel can independently load
-a GeoTIFF or a netCDF4 file, in any mix.
+On startup the default panels show the spectral cube (as an RGB composite)
+plus a satellite basemap; use the **Open Files** toolbar button to change
+any panel's file, type, or band selection at runtime -- any panel can
+independently load a GeoTIFF or a netCDF4 file, in any mix. The panel
+showing the spectral cube is labeled in both the startup dialog and Open
+Files to make clear it's the one feeding hover/save-spectrum -- though
+editing what any panel *displays* never changes what's used for those
+features, since they always read from the original cube file.
 
 ### GPS input
 

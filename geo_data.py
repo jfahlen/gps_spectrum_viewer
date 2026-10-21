@@ -29,59 +29,73 @@ def _working_crs_for(crs, extent):
 class GeoDataset:
     """
     The fixed source of truth for GPS tracking, hovering, and spectrum
-    capture: the AVIRIS/EMIT reflectance cube + wavelength array, plus the
-    match-filter file's georeferencing (CRS/transform/extent), which the
-    reflectance cube is resampled onto so both share one pixel grid.
+    capture: a single spectral data cube (`cube_path`) -- GeoTIFF or an
+    AVIRIS/EMIT-DAAC netCDF4 file -- plus its wavelength array. The cube
+    establishes its own georeferencing (CRS/transform/extent) by default.
 
     This is deliberately decoupled from what's actually displayed on
     screen -- see map_widget.py/image_source.py, which load whatever files
     the user configures via "Open Files" independently of this class.
 
-    Accepts both plain GeoTIFF/raster files (read via rasterio) and
-    AVIRIS/EMIT-DAAC netCDF4 files (read + orthorectified via
-    netcdf_source.py), transparently dispatched by image_source.py.
     `wavelength_filename` is optional: if omitted, wavelengths must be
-    embedded in `rfl_path` (true for netCDF4 reflectance products).
+    embedded in `cube_path` (true for netCDF4 reflectance products).
 
-    If the match-filter file's native CRS is geographic (degrees) rather
-    than projected (meters) -- the common case for netCDF4 ortho grids --
-    everything is reprojected into a computed UTM zone, so the app's
-    meters-based map math stays correct regardless of input format.
+    `georef_path` is an optional separate file (e.g. a match-filter
+    GeoTIFF) to use for georeferencing instead of the cube's own grid --
+    the cube is then resampled onto that file's exact pixel grid. If
+    omitted (the common case), the cube defines its own grid.
+
+    If the active georeferencing source's CRS is geographic (degrees)
+    rather than projected (meters) -- the common case for netCDF4 ortho
+    grids -- everything is reprojected into a computed UTM zone, so the
+    app's meters-based map math stays correct regardless of input format.
     """
 
-    def __init__(self, geotiff_path, rfl_path, wavelength_filename=None):
-        self.filepath = geotiff_path
-        self.rfl_path = rfl_path
+    def __init__(self, cube_path, wavelength_filename=None, georef_path=None):
+        self.cube_path = cube_path
+        self.georef_path = georef_path
 
         wavelength_hint = np.load(wavelength_filename) if wavelength_filename else None
 
-        mf_data, mf_extent, mf_crs = image_source.read_single_band_raw(geotiff_path)
-        self.crs = _working_crs_for(mf_crs, mf_extent)
-        self.epsg = self.crs.to_string()  # e.g., "EPSG:32611"
-
-        mf_data, mf_extent = image_source.reproject_to_crs(mf_data, mf_extent, mf_crs, self.crs)
-        height, width = mf_data.shape
-        self.transform = image_source.extent_to_transform(mf_extent, height, width)
-        self.extent = list(mf_extent)
-
-        rfl_data, rfl_extent, rfl_crs, embedded_wavelength_nm = image_source.read_full_cube_raw(rfl_path)
+        rfl_data, rfl_extent, rfl_crs, embedded_wavelength_nm = image_source.read_full_cube_raw(cube_path)
 
         # An explicit --wavelength-filename always wins over whatever the
-        # reflectance file embeds itself, so the user can override a
-        # mismatched/missing embedded array; otherwise fall back to it.
+        # cube embeds itself, so the user can override a mismatched/missing
+        # embedded array; otherwise fall back to it.
         self.wavelength_nm = (
             wavelength_hint if wavelength_hint is not None else embedded_wavelength_nm)
 
         if self.wavelength_nm is None:
             raise ValueError(
-                f"No wavelengths found: {rfl_path!r} has no embedded wavelengths and "
+                f"No wavelengths found: {cube_path!r} has no embedded wavelengths and "
                 f"no --wavelength-filename was provided")
 
-        # Resample the reflectance cube onto the mf file's exact pixel grid
-        # (not just a matching CRS), so (row, col) indices from pixel_from_*
-        # stay valid for both self.transform and self.rfl.
-        self.rfl, _ = image_source.reproject_to_grid(
-            rfl_data, rfl_extent, rfl_crs, self.crs, self.transform, width, height)
+        if georef_path is not None:
+            georef_data, georef_extent, georef_crs = image_source.read_single_band_raw(georef_path)
+            self.crs = _working_crs_for(georef_crs, georef_extent)
+            self.epsg = self.crs.to_string()  # e.g., "EPSG:32611"
+
+            georef_data, georef_extent = image_source.reproject_to_crs(
+                georef_data, georef_extent, georef_crs, self.crs)
+            height, width = georef_data.shape
+            self.transform = image_source.extent_to_transform(georef_extent, height, width)
+            self.extent = list(georef_extent)
+
+            # Resample the cube onto the georef file's exact pixel grid (not
+            # just a matching CRS), so (row, col) indices from pixel_from_*
+            # stay valid for both self.transform and self.rfl.
+            self.rfl, _ = image_source.reproject_to_grid(
+                rfl_data, rfl_extent, rfl_crs, self.crs, self.transform, width, height)
+        else:
+            # No separate georeferencing file: the cube defines its own grid.
+            self.crs = _working_crs_for(rfl_crs, rfl_extent)
+            self.epsg = self.crs.to_string()
+
+            self.rfl, rfl_extent = image_source.reproject_to_crs(
+                rfl_data, rfl_extent, rfl_crs, self.crs)
+            height, width = self.rfl.shape[:2]
+            self.transform = image_source.extent_to_transform(rfl_extent, height, width)
+            self.extent = list(rfl_extent)
 
         self._latlon_to_native = Transformer.from_crs("EPSG:4326", self.crs, always_xy=True)
 
