@@ -1,10 +1,13 @@
+import os
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import QDockWidget, QLabel, QMainWindow, QToolBar
+from PySide6.QtWidgets import QDockWidget, QLabel, QMainWindow, QMessageBox, QToolBar
 
 import collection_loader
 from map_widget import MapPanel
 from open_files_dialog import OpenFilesDialog
+from recording import GpsCsvLogger, SpectrumCsvLogger
 from save_spectrum_dialog import SaveSpectrumDialog
 from spectrum_widget import SpectrumPanel
 
@@ -52,6 +55,10 @@ class MainWindow(QMainWindow):
     def _build_toolbar(self):
         toolbar = QToolBar("Main", self)
         self.addToolBar(toolbar)
+
+        toolbar_font = toolbar.font()
+        toolbar_font.setPointSize(toolbar_font.pointSize() + 2)
+        toolbar.setFont(toolbar_font)
 
         self.status_label = QLabel("No GPS fix yet")
         toolbar.addWidget(self.status_label)
@@ -120,10 +127,37 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Saved spectrum #{capture_number} at row={row}, col={col}")
 
     def on_open_files(self):
+        current_output_dir = os.path.dirname(self.gps_logger.path)
         dialog = OpenFilesDialog(
-            self.map_panel.current_configs(), self.geo.wavelength_nm, parent=self)
+            self.map_panel.current_configs(), self.geo.wavelength_nm,
+            current_output_dir=current_output_dir, parent=self)
         if dialog.exec() == OpenFilesDialog.Accepted:
             self.map_panel.reconfigure(dialog.get_configs())
+
+            new_output_dir = dialog.get_output_dir()
+            if new_output_dir and os.path.abspath(new_output_dir) != os.path.abspath(current_output_dir):
+                self._switch_output_dir(new_output_dir)
+
+    def _switch_output_dir(self, output_dir):
+        """Closes the current session's log files and opens/creates
+        gps_log.csv + spectrum_log.csv in `output_dir` instead. If that
+        folder already has logs, GpsCsvLogger/SpectrumCsvLogger append to
+        them and SpectrumCsvLogger resumes capture numbering from there --
+        the same behavior as pointing --output-dir at an existing session."""
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+            new_gps_logger = GpsCsvLogger(os.path.join(output_dir, "gps_log.csv"))
+            new_spectrum_logger = SpectrumCsvLogger(
+                os.path.join(output_dir, "spectrum_log.csv"), self.geo.wavelength_nm)
+        except OSError as e:
+            QMessageBox.critical(self, "Could not switch output directory", str(e))
+            return
+
+        self.gps_logger.close()
+        self.spectrum_logger.close()
+        self.gps_logger = new_gps_logger
+        self.spectrum_logger = new_spectrum_logger
+        self.status_label.setText(f"Output directory: {output_dir}")
 
     def on_collection_display_toggled(self, checked):
         self.collection_display_active = checked

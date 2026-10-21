@@ -9,6 +9,11 @@ from PySide6.QtWidgets import (
 
 import image_source
 from panel_config import BASEMAP, NULL, PanelConfig, RGB, SINGLE, UNIT_INDEX, UNIT_WAVELENGTH
+from path_picker import DirectoryRow
+
+# A folder is considered "previously used" (as a session output directory)
+# if it already has either log file in it.
+SESSION_LOG_FILENAMES = ("gps_log.csv", "spectrum_log.csv")
 
 TYPE_LABELS = {
     "Single Image": SINGLE,
@@ -295,13 +300,22 @@ class _PanelRow(QWidget):
         return config
 
 
+def is_previously_used_output_dir(path):
+    """True if `path` already has a gps_log.csv or spectrum_log.csv in it
+    -- i.e. it's an existing session's output folder, not a fresh one."""
+    return any(os.path.exists(os.path.join(path, name)) for name in SESSION_LOG_FILENAMES)
+
+
 class OpenFilesDialog(QDialog):
     """Up to 4 rows letting the user pick a file + display type (Single
-    Image / RGB / Basemap / Null) for each of the display panels."""
+    Image / RGB / Basemap / Null) for each of the display panels, plus a
+    row for changing the session's output directory (where gps_log.csv/
+    spectrum_log.csv are written)."""
 
-    def __init__(self, configs, wavelength_nm, parent=None):
+    def __init__(self, configs, wavelength_nm, current_output_dir=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Open Files")
+        self._current_output_dir = current_output_dir
 
         layout = QVBoxLayout(self)
         self.rows = []
@@ -311,6 +325,12 @@ class OpenFilesDialog(QDialog):
                 row.set_config(configs[i])
             layout.addWidget(row)
             self.rows.append(row)
+
+        self.output_dir_row = DirectoryRow(
+            "Output directory:", "Where gps_log.csv and spectrum_log.csv are written")
+        if current_output_dir:
+            self.output_dir_row.set_path(current_output_dir)
+        layout.addWidget(self.output_dir_row)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -327,7 +347,24 @@ class OpenFilesDialog(QDialog):
             if error is not None:
                 QMessageBox.critical(self, "Invalid band selection", f"Window {i + 1}: {error}")
                 return
+
+        output_dir = self.output_dir_row.path
+        output_dir_changed = output_dir and os.path.abspath(output_dir) != (
+            os.path.abspath(self._current_output_dir) if self._current_output_dir else None)
+        if output_dir_changed and is_previously_used_output_dir(output_dir):
+            answer = QMessageBox.warning(
+                self, "Output directory already used",
+                f"{output_dir!r} already contains session logs "
+                f"(gps_log.csv / spectrum_log.csv).\n\n"
+                f"Continuing will append to those existing logs. Continue?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+
         super().accept()
 
     def get_configs(self):
         return [row.get_config() for row in self.rows]
+
+    def get_output_dir(self):
+        return self.output_dir_row.path

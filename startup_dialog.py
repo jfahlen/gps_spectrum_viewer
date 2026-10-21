@@ -1,55 +1,6 @@
-from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QVBoxLayout, QWidget,
-)
+from PySide6.QtWidgets import QDialogButtonBox, QMessageBox, QVBoxLayout, QDialog
 
-
-class _FileRow(QWidget):
-    """A labeled file picker: a read-only path field + Browse button,
-    matching the pattern used in open_files_dialog.py."""
-
-    def __init__(self, label, placeholder, parent=None, bold=False):
-        super().__init__(parent)
-        self.path = None
-
-        label_widget = QLabel(label)
-        if bold:
-            label_widget.setStyleSheet("font-weight: bold;")
-
-        self.path_edit = QLineEdit()
-        self.path_edit.setPlaceholderText(placeholder)
-        self.path_edit.editingFinished.connect(self._on_path_edited)
-
-        browse_button = QPushButton("Browse...")
-        browse_button.clicked.connect(self._on_browse)
-
-        layout = QHBoxLayout(self)
-        layout.addWidget(label_widget)
-        layout.addWidget(self.path_edit, 1)
-        layout.addWidget(browse_button)
-
-    def _browse_dialog(self):
-        return QFileDialog.getOpenFileName(self, "Select file")
-
-    def _on_browse(self):
-        path, _ = self._browse_dialog()
-        if not path:
-            return
-        self.path = path
-        self.path_edit.setText(path)
-
-    def _on_path_edited(self):
-        path = self.path_edit.text().strip().strip('"').strip("'")
-        self.path_edit.setText(path)
-        self.path = path or None
-
-
-class _DirectoryRow(_FileRow):
-    """Like _FileRow, but browses for a directory instead of a file."""
-
-    def _browse_dialog(self):
-        path = QFileDialog.getExistingDirectory(self, "Select directory")
-        return path, None
+from path_picker import DirectoryRow, FileRow
 
 
 class StartupDialog(QDialog):
@@ -63,20 +14,20 @@ class StartupDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("GPS Spectrum Viewer -- Select Files")
 
-        self.cube_row = _FileRow(
+        self.cube_row = FileRow(
             "Spectral data cube (required, used for hover & save spectrum):",
             "GeoTIFF or AVIRIS/EMIT-DAAC netCDF4 file", bold=True)
-        self.georef_row = _FileRow(
+        self.georef_row = FileRow(
             "Georeferencing file (optional):",
             "Only needed if a different file should define the map grid "
             "(defaults to the cube's own georeferencing)")
-        self.wavelength_row = _FileRow(
+        self.wavelength_row = FileRow(
             "Wavelength file (optional):",
             "(.npy) -- only needed if the spectral cube has no embedded wavelengths")
-        self.extra_row = _FileRow(
+        self.extra_row = FileRow(
             "Additional display file (optional):",
             "e.g. a single-band image to show alongside the cube")
-        self.output_dir_row = _DirectoryRow(
+        self.output_dir_row = DirectoryRow(
             "Output directory (optional):",
             "defaults to ./session_<timestamp>/")
 
