@@ -27,6 +27,8 @@ class _Panel:
     def __init__(self, ax, config):
         self.ax = ax
         self.config = config
+        self.image_artist = None
+        self.colorbar = None
         self.fix_marker = None
         self.hover_marker = None
         self.attribution_artist = None
@@ -224,10 +226,11 @@ class MapPanel(QWidget):
             if config.kind == SINGLE:
                 band = self._resolve_single_band(config)
                 data, extent = image_source.load_single_band(config.path, self.geo.crs, band=band)
-                panel.ax.imshow(
+                panel.image_artist = panel.ax.imshow(
                     data, extent=extent, origin='upper', cmap='viridis', interpolation='nearest')
                 panel.ax.set_title(f"{config.display_name()} (band {band})")
                 panel.load_succeeded = True
+                self._add_colorbar(panel)
             elif config.kind == RGB:
                 band_indices = self._resolve_rgb_bands(config)
                 data, extent = image_source.load_rgb_bands(config.path, band_indices, self.geo.crs)
@@ -237,6 +240,26 @@ class MapPanel(QWidget):
         except Exception as e:
             panel.load_error = str(e)
             panel.ax.set_title(f"{config.display_name()}: {e}")
+
+    def _add_colorbar(self, panel):
+        """Adds a horizontal colorbar below a Single Image panel, letting
+        the user rescale the image's displayed value range by using the
+        toolbar's zoom tool directly on the colorbar: zooming the colorbar
+        axes changes its xlim, which _on_colorbar_zoom applies as the
+        image's clim. Carved out of the panel's own axes (ax=panel.ax)
+        rather than a separately reserved row, so panels keep their
+        original (non-fixed) aspect-driven sizing -- same as before
+        colorbars existed -- instead of a uniform layout applied to every
+        panel regardless of whether it has one."""
+        panel.colorbar = self.figure.colorbar(
+            panel.image_artist, ax=panel.ax, orientation='horizontal', location='bottom')
+        panel.colorbar.ax.callbacks.connect(
+            'xlim_changed', lambda _ax: self._on_colorbar_zoom(panel))
+
+    def _on_colorbar_zoom(self, panel):
+        vmin, vmax = panel.colorbar.ax.get_xlim()
+        panel.image_artist.set_clim(vmin, vmax)
+        self.canvas.draw_idle()
 
     def _fetch_basemap(self, panel, generation):
         """Fetches satellite tiles for this panel's current extent on a
