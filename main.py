@@ -9,7 +9,8 @@ matplotlib.use("QtAgg")
 from PySide6.QtWidgets import QApplication, QDialog
 
 from geo_data import GeoDataset
-from gps_listener import GpsListener
+from bluetooth_gps import BluetoothGpsListener
+from gps_listener import UdpGpsListener
 from main_window import MainWindow
 from panel_config import BASEMAP, NULL, PanelConfig, RGB, SINGLE
 from recording import GpsCsvLogger, SpectrumCsvLogger
@@ -38,6 +39,12 @@ def build_initial_panel_configs(cube_filename, extra_filenames):
     return configs
 
 
+def build_gps_listener(args):
+    if args.gps_source == "udp":
+        return UdpGpsListener(UDP_IP, UDP_PORT)
+    return BluetoothGpsListener()
+
+
 def main():
     parser = argparse.ArgumentParser(description="GPS-linked spectrum viewer.")
     parser.add_argument(
@@ -60,6 +67,11 @@ def main():
         "--output-dir", default=None,
         help="Directory for this session's gps_log.csv and spectrum_log.csv "
              "(default: ./session_<timestamp>/)")
+    parser.add_argument(
+        "--gps-source", choices=("bluetooth", "udp"), default="bluetooth",
+        help="Where GPS fixes come from: the TestGPS iPhone app over "
+             "Bluetooth Low Energy (default), or UDP "
+             f"'Lat: <lat> | Lon: <lon>' packets on {UDP_IP}:{UDP_PORT}.")
     args = parser.parse_args()
 
     app = QApplication(sys.argv)
@@ -88,7 +100,7 @@ def main():
     initial_panel_configs = build_initial_panel_configs(
         args.spectral_cube_filename, args.extra_filenames)
 
-    gps_listener = GpsListener(UDP_IP, UDP_PORT)
+    gps_listener = build_gps_listener(args)
     window = MainWindow(geo, initial_panel_configs, gps_listener, gps_logger, spectrum_logger)
     window.show()
 

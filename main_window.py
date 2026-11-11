@@ -49,6 +49,7 @@ class MainWindow(QMainWindow):
         self.map_panel.hover_cleared.connect(self.hover_spectrum_panel.clear)
         self.map_panel.collection_marker_clicked.connect(self.on_collection_marker_clicked)
         self.gps_listener.fix_received.connect(self.on_fix_received)
+        self.gps_listener.status_changed.connect(self.status_label.setText)
 
         self._center_on_screen(1600, 900)
 

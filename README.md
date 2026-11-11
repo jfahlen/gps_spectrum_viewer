@@ -116,14 +116,29 @@ features, since they always read from the original cube file.
 
 ### GPS input
 
-The app listens for UDP packets on `127.0.0.1:5005` of the form:
+By default the app receives fixes from the **TestGPS iPhone app** over
+Bluetooth Low Energy. Start recording in the app; the viewer scans for it
+automatically (no pairing needed), connects, and reconnects on its own if
+the link drops. The toolbar status shows whether it's searching, connected,
+or waiting for a fix. The phone sends a fix at the app's "Record every"
+interval.
+
+The first time, macOS will ask to allow Bluetooth access for your terminal
+(or whichever app launches the viewer) -- approve it in System Settings >
+Privacy & Security > Bluetooth.
+
+| Option | Description |
+|---|---|
+| `--gps-source {bluetooth,udp}` | GPS feed to use (default `bluetooth`). |
+
+With `--gps-source udp`, the app instead listens for UDP packets on
+`127.0.0.1:5005` of the form:
 
 ```
 Lat: <latitude> | Lon: <longitude>
 ```
 
-Point your GPS feed (or a test script) at that address/port to drive the
-live tracking.
+That's handy for driving the app from a test script.
 
 ### Output files
 
