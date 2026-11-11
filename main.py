@@ -12,7 +12,9 @@ from geo_data import GeoDataset
 from bluetooth_gps import BluetoothGpsListener
 from gps_listener import UdpGpsListener
 from main_window import MainWindow
-from panel_config import BASEMAP, NULL, PanelConfig, RGB, SINGLE
+from panel_config import (
+    BASEMAP, DEFAULT_RGB_WAVELENGTHS_NM, NULL, PanelConfig, RGB, SINGLE, UNIT_WAVELENGTH,
+)
 from recording import GpsCsvLogger, SpectrumCsvLogger
 from startup_dialog import StartupDialog
 
@@ -20,7 +22,6 @@ UDP_IP = "127.0.0.1"
 UDP_PORT = 5005
 
 MAX_PANELS = 4
-DEFAULT_RGB_BANDS = (220, 227, 235)
 
 
 def build_initial_panel_configs(cube_filename, extra_filenames):
@@ -28,7 +29,8 @@ def build_initial_panel_configs(cube_filename, extra_filenames):
     is_spectrum_source); one Single Image panel per extra file; a trailing
     Basemap panel if there's room; the rest padded with Null."""
     configs = [
-        PanelConfig(kind=RGB, path=cube_filename, bands=DEFAULT_RGB_BANDS, is_spectrum_source=True)
+        PanelConfig(kind=RGB, path=cube_filename, band_unit=UNIT_WAVELENGTH,
+                    bands=DEFAULT_RGB_WAVELENGTHS_NM, is_spectrum_source=True)
     ]
     for extra_filename in extra_filenames[:MAX_PANELS - 1]:
         configs.append(PanelConfig(kind=SINGLE, path=extra_filename))

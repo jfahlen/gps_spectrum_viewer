@@ -10,6 +10,10 @@ NULL = "null"
 UNIT_INDEX = "index"
 UNIT_WAVELENGTH = "wavelength"
 
+# Default true-color RGB composite (red, green, blue), in nm; each resolves
+# to the file's nearest band.
+DEFAULT_RGB_WAVELENGTHS_NM = (641.0, 552.0, 462.0)
+
 
 @dataclass
 class PanelConfig:

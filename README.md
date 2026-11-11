@@ -105,7 +105,8 @@ If no arguments are given at all, a startup dialog collects the same inputs
 | `--wavelength-filename` | Path to a `.npy` file of per-band wavelengths (nm) matching the cube's band order. Optional if the cube is a netCDF4 file with embedded wavelengths; required otherwise. An explicit value here always overrides a file's own embedded wavelengths. |
 | `--output-dir` | Directory for this session's `gps_log.csv` and `spectrum_log.csv`. Defaults to `./session_<timestamp>/`. |
 
-On startup the default panels show the spectral cube (as an RGB composite)
+On startup the default panels show the spectral cube (as a true-color RGB
+composite of the bands nearest 641, 552, and 462 nm)
 plus a satellite basemap; use the **Open Files** toolbar button to change
 any panel's file, type, or band selection at runtime -- any panel can
 independently load a GeoTIFF or a netCDF4 file, in any mix. The panel
