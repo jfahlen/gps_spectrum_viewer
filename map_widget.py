@@ -66,6 +66,14 @@ class MapPanel(QWidget):
         self._basemap_panels = []
         self.panels = []
         self._hover_markers = {}
+        # Hover markers are 'animated' (excluded from normal draws) and
+        # blitted on top of this cached snapshot of the rest of the figure,
+        # so moving them doesn't re-render every image panel. Refreshed on
+        # every full draw by _on_draw.
+        self._blit_background = None
+        # Last pixel emitted via hover_pixel_changed, so mouse motion within
+        # the same pixel doesn't re-plot an identical spectrum.
+        self._last_hover_pixel = None
 
         # Re-fetching a basemap on every intermediate pan/zoom frame would
         # flood the network; debounce so only the final view after the user
@@ -102,6 +110,7 @@ class MapPanel(QWidget):
         self.canvas.mpl_connect('axes_leave_event', self.on_leave)
         self.canvas.mpl_connect('motion_notify_event', self.on_hover)
         self.canvas.mpl_connect('button_press_event', self.on_click)
+        self.canvas.mpl_connect('draw_event', self._on_draw)
 
         self.reconfigure(initial_configs)
 
@@ -135,6 +144,7 @@ class MapPanel(QWidget):
             prior_ylim = self.panels[0].ax.get_ylim()
 
         self.figure.clear()
+        self._blit_background = None
         self._generation += 1
         generation = self._generation
         self.panels = []
@@ -210,7 +220,8 @@ class MapPanel(QWidget):
         panel.fix_marker, = panel.ax.plot(
             [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False)
         panel.hover_marker, = panel.ax.plot(
-            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red')
+            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red',
+            animated=True)
 
     def _wavelength_nm_for(self, config):
         """A file's own embedded wavelengths (e.g. a netCDF4 cube) take
@@ -444,8 +455,7 @@ class MapPanel(QWidget):
 
         row, col = self.geo.pixel_from_native_xy(event.xdata, event.ydata)
         if not self.geo.in_bounds(row, col):
-            self._hide_hover_markers()
-            self.hover_cleared.emit()
+            self._clear_hover()
             return
 
         for ax, marker in self._hover_markers.items():
@@ -454,17 +464,18 @@ class MapPanel(QWidget):
             else:
                 marker.set_data([event.xdata], [event.ydata])
                 marker.set_visible(True)
-        self.canvas.draw_idle()
+        self._blit_hover_markers()
 
-        self.hover_pixel_changed.emit(row, col)
+        if (row, col) != self._last_hover_pixel:
+            self._last_hover_pixel = (row, col)
+            self.hover_pixel_changed.emit(row, col)
 
     def on_leave(self, event):
         """Hides the hover marker when the cursor leaves the plotting area."""
         if self._collection_mode:
             QToolTip.hideText()
             return
-        self._hide_hover_markers()
-        self.hover_cleared.emit()
+        self._clear_hover()
 
     def on_click(self, event):
         """In collection-display mode, clicking near a logged spectrum
@@ -520,6 +531,7 @@ class MapPanel(QWidget):
         capture markers (from logged CSV data) on every active panel."""
         self._collection_mode = active
         self._hide_hover_markers()
+        self._last_hover_pixel = None
         QToolTip.hideText()
 
         if active:
@@ -566,12 +578,37 @@ class MapPanel(QWidget):
                     zorder=12, picker=False)
                 self._collection_artists.append(scatter)
 
+    def _clear_hover(self):
+        self._hide_hover_markers()
+        self._last_hover_pixel = None
+        self.hover_cleared.emit()
+
     def _hide_hover_markers(self):
         markers = self._hover_markers.values()
         if any(marker.get_visible() for marker in markers):
             for marker in markers:
                 marker.set_visible(False)
+            self._blit_hover_markers()
+
+    def _on_draw(self, event):
+        """After every full draw, snapshot the figure (which excludes the
+        animated hover markers) for _blit_hover_markers to restore, then
+        paint the markers on top so they survive the redraw."""
+        self._blit_background = self.canvas.copy_from_bbox(self.figure.bbox)
+        self._draw_hover_markers()
+
+    def _draw_hover_markers(self):
+        for marker in self._hover_markers.values():
+            if marker.get_visible():
+                marker.axes.draw_artist(marker)
+
+    def _blit_hover_markers(self):
+        if self._blit_background is None:
             self.canvas.draw_idle()
+            return
+        self.canvas.restore_region(self._blit_background)
+        self._draw_hover_markers()
+        self.canvas.blit(self.figure.bbox)
 
     def shutdown(self):
         """Waits for any in-flight basemap fetch threads before the app exits."""
