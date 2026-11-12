@@ -218,7 +218,8 @@ class MapPanel(QWidget):
 
     def _add_panel_markers(self, panel):
         panel.fix_marker, = panel.ax.plot(
-            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False)
+            [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False,
+            animated=True)
         panel.hover_marker, = panel.ax.plot(
             [], [], 'o', markersize=6, markeredgecolor='white', zorder=10, visible=False, color='red',
             animated=True)
@@ -402,11 +403,13 @@ class MapPanel(QWidget):
             return
 
         ref_ax = self.panels[0].ax
+        recentered = False
 
         if self.xlim is None:
             half_height = 500  # meters of vertical padding around the fix
             half_width = half_height * self._panel_aspect_ratio()
             self._recenter_view(ref_ax, x, y, half_width, half_height)
+            recentered = True
         else:
             xlim = ref_ax.get_xlim()
             ylim = ref_ax.get_ylim()
@@ -421,8 +424,13 @@ class MapPanel(QWidget):
             )
             if near_edge:
                 self._recenter_view(ref_ax, x, y, half_width, half_height)
+                recentered = True
 
-        self.canvas.draw_idle()
+        if recentered:
+            self.canvas.draw_idle()
+        else:
+            # Only the animated markers moved; skip the full figure redraw.
+            self._blit_hover_markers()
 
     def _recenter_view(self, ref_ax, x, y, half_width, half_height):
         """Centers the shared view on (x, y), keeping the given half-width/
@@ -598,7 +606,9 @@ class MapPanel(QWidget):
         self._draw_hover_markers()
 
     def _draw_hover_markers(self):
-        for marker in self._hover_markers.values():
+        markers = list(self._hover_markers.values())
+        markers += [panel.fix_marker for panel in self.panels]
+        for marker in markers:
             if marker.get_visible():
                 marker.axes.draw_artist(marker)
 
