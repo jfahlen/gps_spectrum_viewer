@@ -22,6 +22,7 @@ class MainWindow(QMainWindow):
         self.spectrum_logger = spectrum_logger
         self.last_fix = None  # (lat, lon, row, col)
         self.collection_display_active = False
+        self._display_stale = False  # live display missed a fix while paused
 
         self.setWindowTitle("GPS Spectrum Viewer")
 
@@ -102,11 +103,19 @@ class MainWindow(QMainWindow):
         # Collection Display is reviewing past data -- only the live map/
         # spectrum/status display freezes.
         self.gps_logger.log(lat, lon, x, y, row, col)
+        previous_fix = self.last_fix
         self.last_fix = (lat, lon, row, col)
         self.save_spectrum_action.setEnabled(True)
 
         if self.collection_display_active:
+            self._display_stale = True
             return
+
+        # The phone repeats fixes (and may expose the service twice); skip
+        # redrawing when nothing visible changed.
+        if previous_fix == self.last_fix and not self._display_stale:
+            return
+        self._display_stale = False
 
         self.map_panel.update_location(row, col, x, y)
         self.live_spectrum_panel.plot(self.geo.wavelength_nm, self.geo.spectrum_at(row, col))
