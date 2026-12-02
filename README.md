@@ -121,7 +121,7 @@ features, since they always read from the original cube file.
 
 By default the app picks its GPS feed automatically: if a **USB/serial GPS
 receiver** (e.g. the GlobalSat BU-353N) is plugged in, it's used; otherwise
-the app listens for the **TestGPS iPhone app** over Bluetooth Low Energy. If
+the app listens for the [SimpleGPSoverBluetooth](https://github.com/jfahlen/SimpleGPSoverBluetooth) iPhone app over Bluetooth Low Energy. If
 both are available, the USB receiver wins. The choice is re-checked every
 couple of seconds, so plugging the receiver in mid-session switches to it and
 unplugging it falls back to Bluetooth. The toolbar status shows which source
