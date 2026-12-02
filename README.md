@@ -130,7 +130,16 @@ Privacy & Security > Bluetooth.
 
 | Option | Description |
 |---|---|
-| `--gps-source {bluetooth,udp}` | GPS feed to use (default `bluetooth`). |
+| `--gps-source {bluetooth,serial,udp}` | GPS feed to use (default `bluetooth`). |
+| `--gps-port PORT` | Serial port for `--gps-source serial`. Auto-detected if omitted. |
+| `--gps-baudrate N` | Baud rate for `--gps-source serial` (default `4800`). |
+
+With `--gps-source serial`, the app reads NMEA sentences (RMC/GGA) from a
+USB GPS receiver such as the **GlobalSat BU-353N**. Plug it in and the viewer
+finds the port automatically (on macOS it shows up as e.g.
+`/dev/cu.PL2303G-USBtoUART210`); pass `--gps-port` if you have several
+serial devices. Unplugging and replugging the receiver reconnects on its own.
+Close the vendor's GPS Info app first -- only one program can hold the port.
 
 With `--gps-source udp`, the app instead listens for UDP packets on
 `127.0.0.1:5005` of the form:

@@ -12,6 +12,7 @@ from geo_data import GeoDataset
 from bluetooth_gps import BluetoothGpsListener
 from gps_listener import UdpGpsListener
 from main_window import MainWindow
+from serial_gps import DEFAULT_BAUDRATE, SerialGpsListener
 from panel_config import (
     BASEMAP, DEFAULT_RGB_WAVELENGTHS_NM, NULL, PanelConfig, RGB, SINGLE, UNIT_WAVELENGTH,
 )
@@ -44,6 +45,8 @@ def build_initial_panel_configs(cube_filename, extra_filenames):
 def build_gps_listener(args):
     if args.gps_source == "udp":
         return UdpGpsListener(UDP_IP, UDP_PORT)
+    if args.gps_source == "serial":
+        return SerialGpsListener(args.gps_port, args.gps_baudrate)
     return BluetoothGpsListener()
 
 
@@ -70,10 +73,18 @@ def main():
         help="Directory for this session's gps_log.csv and spectrum_log.csv "
              "(default: ./session_<timestamp>/)")
     parser.add_argument(
-        "--gps-source", choices=("bluetooth", "udp"), default="bluetooth",
+        "--gps-source", choices=("bluetooth", "serial", "udp"), default="bluetooth",
         help="Where GPS fixes come from: the TestGPS iPhone app over "
-             "Bluetooth Low Energy (default), or UDP "
+             "Bluetooth Low Energy (default), a USB/serial NMEA receiver "
+             "such as the BU-353N, or UDP "
              f"'Lat: <lat> | Lon: <lon>' packets on {UDP_IP}:{UDP_PORT}.")
+    parser.add_argument(
+        "--gps-port", default=None,
+        help="Serial port for --gps-source serial (e.g. "
+             "/dev/cu.PL2303G-USBtoUART210). Auto-detected if omitted.")
+    parser.add_argument(
+        "--gps-baudrate", type=int, default=DEFAULT_BAUDRATE,
+        help=f"Baud rate for --gps-source serial (default {DEFAULT_BAUDRATE}).")
     args = parser.parse_args()
 
     app = QApplication(sys.argv)
