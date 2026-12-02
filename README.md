@@ -5,6 +5,8 @@ position move across an RGB composite, additional display panels, and a
 satellite basemap in real time, inspect the reflectance spectrum under your
 current location or cursor, and save spectra with notes for later analysis.
 
+![GPS Spectrum Viewer main window, annotated: RGB and satellite panels with the GPS marker, live and hover spectrum plots, and the toolbar buttons](docs/images/main_window_annotated.jpg)
+
 ## Features
 
 - **Live GPS tracking** — reads fixes from a USB GPS receiver or an iPhone over Bluetooth and moves a marker
