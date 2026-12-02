@@ -7,7 +7,7 @@ current location or cursor, and save spectra with notes for later analysis.
 
 ## Features
 
-- **Live GPS tracking** — listens for GPS fixes over UDP and moves a marker
+- **Live GPS tracking** — reads fixes from a USB GPS receiver or an iPhone over Bluetooth and moves a marker
   across every active map panel as you move.
 - **Up to 4 configurable display panels** — each panel independently shows a
   single-band image, an RGB composite (bands chosen by index or nearest
@@ -117,29 +117,32 @@ features, since they always read from the original cube file.
 
 ### GPS input
 
-By default the app receives fixes from the **TestGPS iPhone app** over
-Bluetooth Low Energy. Start recording in the app; the viewer scans for it
-automatically (no pairing needed), connects, and reconnects on its own if
-the link drops. The toolbar status shows whether it's searching, connected,
-or waiting for a fix. The phone sends a fix at the app's "Record every"
-interval.
-
-The first time, macOS will ask to allow Bluetooth access for your terminal
-(or whichever app launches the viewer) -- approve it in System Settings >
-Privacy & Security > Bluetooth.
+By default the app picks its GPS feed automatically: if a **USB/serial GPS
+receiver** (e.g. the GlobalSat BU-353N) is plugged in, it's used; otherwise
+the app listens for the **TestGPS iPhone app** over Bluetooth Low Energy. If
+both are available, the USB receiver wins. The choice is re-checked every
+couple of seconds, so plugging the receiver in mid-session switches to it and
+unplugging it falls back to Bluetooth. The toolbar status shows which source
+is active and whether it's searching, connected, or waiting for a fix.
 
 | Option | Description |
 |---|---|
-| `--gps-source {bluetooth,serial,udp}` | GPS feed to use (default `bluetooth`). |
-| `--gps-port PORT` | Serial port for `--gps-source serial`. Auto-detected if omitted. |
-| `--gps-baudrate N` | Baud rate for `--gps-source serial` (default `4800`). |
+| `--gps-source {auto,bluetooth,serial,udp}` | GPS feed to use (default `auto`). `bluetooth` / `serial` force one source. |
+| `--gps-port PORT` | Serial port for the USB receiver. Auto-detected if omitted. |
+| `--gps-baudrate N` | Baud rate for the USB receiver (default `4800`). |
 
-With `--gps-source serial`, the app reads NMEA sentences (RMC/GGA) from a
-USB GPS receiver such as the **GlobalSat BU-353N**. Plug it in and the viewer
-finds the port automatically (on macOS it shows up as e.g.
-`/dev/cu.PL2303G-USBtoUART210`); pass `--gps-port` if you have several
-serial devices. Unplugging and replugging the receiver reconnects on its own.
-Close the vendor's GPS Info app first -- only one program can hold the port.
+**USB receiver:** the app reads NMEA sentences (RMC/GGA) and finds the port
+automatically (on macOS it shows up as e.g. `/dev/cu.PL2303G-USBtoUART210`);
+pass `--gps-port` if you have several serial devices. Unplugging and
+replugging the receiver reconnects on its own. Close the vendor's GPS Info
+app first -- only one program can hold the port.
+
+**iPhone over Bluetooth:** start recording in the TestGPS app; the viewer
+scans for it (no pairing needed), connects, and reconnects on its own if the
+link drops. The phone sends a fix at the app's "Record every" interval. The
+first time, macOS will ask to allow Bluetooth access for your terminal (or
+whichever app launches the viewer) -- approve it in System Settings >
+Privacy & Security > Bluetooth.
 
 With `--gps-source udp`, the app instead listens for UDP packets on
 `127.0.0.1:5005` of the form:

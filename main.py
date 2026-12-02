@@ -8,6 +8,7 @@ matplotlib.use("QtAgg")
 
 from PySide6.QtWidgets import QApplication, QDialog
 
+from auto_gps import AutoGpsListener
 from geo_data import GeoDataset
 from bluetooth_gps import BluetoothGpsListener
 from gps_listener import UdpGpsListener
@@ -47,7 +48,9 @@ def build_gps_listener(args):
         return UdpGpsListener(UDP_IP, UDP_PORT)
     if args.gps_source == "serial":
         return SerialGpsListener(args.gps_port, args.gps_baudrate)
-    return BluetoothGpsListener()
+    if args.gps_source == "bluetooth":
+        return BluetoothGpsListener()
+    return AutoGpsListener(args.gps_port, args.gps_baudrate)
 
 
 def main():
@@ -73,18 +76,19 @@ def main():
         help="Directory for this session's gps_log.csv and spectrum_log.csv "
              "(default: ./session_<timestamp>/)")
     parser.add_argument(
-        "--gps-source", choices=("bluetooth", "serial", "udp"), default="bluetooth",
-        help="Where GPS fixes come from: the TestGPS iPhone app over "
-             "Bluetooth Low Energy (default), a USB/serial NMEA receiver "
-             "such as the BU-353N, or UDP "
+        "--gps-source", choices=("auto", "bluetooth", "serial", "udp"), default="auto",
+        help="Where GPS fixes come from: 'auto' (default) uses a USB/serial "
+             "NMEA receiver such as the BU-353N when one is plugged in and "
+             "the TestGPS iPhone app over Bluetooth Low Energy otherwise; "
+             "'bluetooth' or 'serial' forces one of those; 'udp' reads "
              f"'Lat: <lat> | Lon: <lon>' packets on {UDP_IP}:{UDP_PORT}.")
     parser.add_argument(
         "--gps-port", default=None,
-        help="Serial port for --gps-source serial (e.g. "
+        help="Serial port for the USB GPS receiver (e.g. "
              "/dev/cu.PL2303G-USBtoUART210). Auto-detected if omitted.")
     parser.add_argument(
         "--gps-baudrate", type=int, default=DEFAULT_BAUDRATE,
-        help=f"Baud rate for --gps-source serial (default {DEFAULT_BAUDRATE}).")
+        help=f"Baud rate for the USB GPS receiver (default {DEFAULT_BAUDRATE}).")
     args = parser.parse_args()
 
     app = QApplication(sys.argv)

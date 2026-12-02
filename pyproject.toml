@@ -26,6 +26,7 @@ gps-spectrum-viewer = "main:main"
 
 [tool.setuptools]
 py-modules = [
+    "auto_gps",
     "basemap_fetcher",
     "bluetooth_gps",
     "collection_loader",
