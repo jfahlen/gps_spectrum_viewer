@@ -17,6 +17,7 @@ dependencies = [
     "PySide6",
     "xarray",
     "h5netcdf",
+    "h5py",
     "bleak",
     "pyserial",
 ]

@@ -17,7 +17,7 @@ from serial_gps import DEFAULT_BAUDRATE, SerialGpsListener
 from panel_config import (
     BASEMAP, DEFAULT_RGB_WAVELENGTHS_NM, NULL, PanelConfig, RGB, SINGLE, UNIT_WAVELENGTH,
 )
-from recording import GpsCsvLogger, SpectrumCsvLogger
+from recording import GpsCsvLogger, SpectrumCsvLogger, is_previously_used_output_dir
 from startup_dialog import StartupDialog, confirm_output_dir, new_session_dir_name
 
 UDP_IP = "127.0.0.1"
@@ -104,6 +104,9 @@ def main():
         args.output_dir = dialog.output_dir() or args.output_dir
 
     output_dir = args.output_dir or new_session_dir_name()
+    # Checked before the loggers below create (empty) logs in the folder,
+    # which would otherwise make every folder look previously used.
+    output_dir_was_used = is_previously_used_output_dir(output_dir)
     os.makedirs(output_dir, exist_ok=True)
 
     geo = GeoDataset(args.spectral_cube_filename, args.wavelength_filename)
@@ -122,12 +125,13 @@ def main():
         # Asked once the main window is up (rather than before the slow
         # data load), and before GPS starts so no fixes land in a previous
         # session's logs while the user is deciding.
-        chosen_dir = confirm_output_dir(output_dir, parent=window)
-        if chosen_dir is None:
-            window.close()
-            return
-        if os.path.abspath(chosen_dir) != os.path.abspath(output_dir):
-            window.switch_output_dir(chosen_dir)
+        if output_dir_was_used:
+            chosen_dir = confirm_output_dir(output_dir, parent=window)
+            if chosen_dir is None:
+                window.close()
+                return
+            if os.path.abspath(chosen_dir) != os.path.abspath(output_dir):
+                window.switch_output_dir(chosen_dir)
         gps_listener.start()
 
     QTimer.singleShot(0, confirm_output_dir_then_start_gps)

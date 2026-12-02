@@ -35,6 +35,8 @@ current location or cursor, and save spectra with notes for later analysis.
 - **AVIRIS/EMIT DAAC netCDF4 support** — reflectance products downloaded
   directly from the DAAC (raw sensor grid + GLT) are orthorectified and
   read transparently alongside plain GeoTIFFs, anywhere a file is loaded.
+  Already-orthorectified AVIRIS-3/AVIRIS-5 `_RFL_ORT.nc` products are read
+  as-is.
   Embedded per-band wavelengths are used automatically.
 
 ## Install
