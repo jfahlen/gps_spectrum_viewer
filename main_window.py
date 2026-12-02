@@ -146,9 +146,9 @@ class MainWindow(QMainWindow):
 
             new_output_dir = dialog.get_output_dir()
             if new_output_dir and os.path.abspath(new_output_dir) != os.path.abspath(current_output_dir):
-                self._switch_output_dir(new_output_dir)
+                self.switch_output_dir(new_output_dir)
 
-    def _switch_output_dir(self, output_dir):
+    def switch_output_dir(self, output_dir):
         """Closes the current session's log files and opens/creates
         gps_log.csv + spectrum_log.csv in `output_dir` instead. If that
         folder already has logs, GpsCsvLogger/SpectrumCsvLogger append to
@@ -158,7 +158,8 @@ class MainWindow(QMainWindow):
             os.makedirs(output_dir, exist_ok=True)
             new_gps_logger = GpsCsvLogger(os.path.join(output_dir, "gps_log.csv"))
             new_spectrum_logger = SpectrumCsvLogger(
-                os.path.join(output_dir, "spectrum_log.csv"), self.geo.wavelength_nm)
+                os.path.join(output_dir, "spectrum_log.csv"), self.geo.wavelength_nm,
+                self.geo.cube_path)
         except OSError as e:
             QMessageBox.critical(self, "Could not switch output directory", str(e))
             return

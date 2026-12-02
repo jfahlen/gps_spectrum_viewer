@@ -96,14 +96,16 @@ python main.py <spectral_cube_filename> [--extra-filename FILE]... [--wavelength
 
 Only one file is required: a spectral data cube. Everything else is optional.
 If no arguments are given at all, a startup dialog collects the same inputs
-(plus an optional separate georeferencing file) before the main window opens.
+before the main window opens. Its Session output field is prefilled with the
+full path of the default `./session_<timestamp>/` folder; change it to record
+somewhere else.
 
 | Argument | Description |
 |---|---|
 | `spectral_cube_filename` | Path to the hyperspectral/multispectral cube (GeoTIFF, or an AVIRIS/EMIT-DAAC netCDF4 file). GPS tracking, hovering, and spectrum capture always read from this file. It also establishes the session's georeferencing (CRS/transform/extent) by default. If its CRS is geographic (e.g. a netCDF4 ortho grid), the session automatically works in a computed UTM zone instead. |
 | `--extra-filename` | Path to an additional display-only file (e.g. a single-band match-filter image). May be given multiple times, up to the remaining panel budget (4 panels total, including the cube itself). |
 | `--wavelength-filename` | Path to a `.npy` file of per-band wavelengths (nm) matching the cube's band order. Optional if the cube is a netCDF4 file with embedded wavelengths; required otherwise. An explicit value here always overrides a file's own embedded wavelengths. |
-| `--output-dir` | Directory for this session's `gps_log.csv` and `spectrum_log.csv`. Defaults to `./session_<timestamp>/`. |
+| `--output-dir` | Directory for this session's `gps_log.csv` and `spectrum_log.csv`. Defaults to `./session_<timestamp>/`. If the folder already has logs from a previous session, a startup warning lets you append to them, choose another folder, or quit. |
 
 On startup the default panels show the spectral cube (as a true-color RGB
 composite of the bands nearest 641, 552, and 462 nm)
@@ -156,7 +158,7 @@ That's handy for driving the app from a test script.
 ### Output files
 
 - **`gps_log.csv`** — one row per GPS fix: `timestamp_utc, lat, lon, x, y, row, col`.
-- **`spectrum_log.csv`** — one row per saved capture: `capture_number, timestamp_utc, lat, lon, row, col, notes`, followed by one reflectance column per wavelength band.
+- **`spectrum_log.csv`** — one row per saved capture: `capture_number, timestamp_local, timestamp_utc, lat, lon, row, col, notes, source_file` (`timestamp_local` is the computer's local time with its UTC offset; `source_file` is the full path of the spectral data cube the spectrum was read from), followed by one reflectance column per wavelength band.
 
 ## Controls
 

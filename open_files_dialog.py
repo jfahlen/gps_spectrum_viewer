@@ -13,10 +13,7 @@ from panel_config import (
     UNIT_WAVELENGTH,
 )
 from path_picker import DirectoryRow
-
-# A folder is considered "previously used" (as a session output directory)
-# if it already has either log file in it.
-SESSION_LOG_FILENAMES = ("gps_log.csv", "spectrum_log.csv")
+from recording import is_previously_used_output_dir
 
 TYPE_LABELS = {
     "Empty": NULL,
@@ -379,12 +376,6 @@ class _PanelRow:
         return config
 
 
-def is_previously_used_output_dir(path):
-    """True if `path` already has a gps_log.csv or spectrum_log.csv in it
-    -- i.e. it's an existing session's output folder, not a fresh one."""
-    return any(os.path.exists(os.path.join(path, name)) for name in SESSION_LOG_FILENAMES)
-
-
 class OpenFilesDialog(QDialog):
     """A grid of up to 4 display panels (shown left to right in the main
     window), each picking what to show (RGB composite / Single band /
@@ -426,13 +417,23 @@ class OpenFilesDialog(QDialog):
             note.setStyleSheet("color: gray;")
             panels_layout.addWidget(note)
 
-        output_box = QGroupBox("Session output")
+        output_box = QGroupBox("Session output (where this session's data is recorded)")
         output_layout = QVBoxLayout(output_box)
+        output_note = QLabel(
+            "Every GPS fix is logged to gps_log.csv, and every Save Spectrum "
+            "capture to spectrum_log.csv, in this folder. Changing it switches "
+            "recording to the new folder from now on (data already recorded "
+            "stays where it is). A folder that already has these logs is "
+            "appended to, not overwritten. Collection Display shows the data "
+            "in this folder.")
+        output_note.setWordWrap(True)
+        output_note.setStyleSheet("color: gray;")
         self.output_dir_row = DirectoryRow(
-            "Output directory:", "Where gps_log.csv and spectrum_log.csv are written")
+            "Output folder:", "Folder for gps_log.csv and spectrum_log.csv")
         self.output_dir_row.layout().setContentsMargins(0, 0, 0, 0)
         if current_output_dir:
-            self.output_dir_row.set_path(current_output_dir)
+            self.output_dir_row.set_path(os.path.abspath(current_output_dir))
+        output_layout.addWidget(output_note)
         output_layout.addWidget(self.output_dir_row)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
